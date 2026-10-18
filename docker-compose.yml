@@ -31,6 +31,8 @@ services:
       context: ./finguard-backend
       dockerfile: Dockerfile
     container_name: finguard-backend
+    env_file:
+      - .env
     environment:
       SPRING_PROFILES_ACTIVE: sandbox
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/finguard

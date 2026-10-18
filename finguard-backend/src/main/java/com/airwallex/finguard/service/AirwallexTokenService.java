@@ -4,10 +4,11 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
-import org.springframework.web.reactive.function.client.WebClient;
-import reactor.core.publisher.Mono;
+import org.springframework.web.client.RestClient;
 
+import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.LinkedHashMap;
 import java.util.Map;
 
 @Service
@@ -27,10 +28,10 @@ public class AirwallexTokenService {
     private volatile String accessToken;
     private volatile Instant expiry;
 
-    private final WebClient webClient;
+    private final RestClient restClient;
 
-    public AirwallexTokenService(WebClient airwallexClient) {
-        this.webClient = airwallexClient;
+    public AirwallexTokenService(RestClient airwallexClient) {
+        this.restClient = airwallexClient;
     }
 
     public synchronized String getValidToken() {
@@ -42,26 +43,23 @@ public class AirwallexTokenService {
 
     private void refresh() {
         log.info("Requesting new Airwallex access token...");
-        Response response = webClient
+        Map<String, Object> response = restClient
             .post()
             .uri("/api/v1/authentication/login")
             .header("x-api-key", apiKey)
             .header("x-client-id", clientId)
             .header("Content-Type", "application/json")
-            .bodyValue(Map.of("api_key", apiKey, "client_id", clientId))
+            .body(new LinkedHashMap<>(Map.of("api_key", apiKey, "client_id", clientId)))
             .retrieve()
-            .bodyToMono(Response.class)
-            .block();
+            .body(Map.class);
 
-        if (response != null && response.access_token() != null) {
-            accessToken = response.access_token();
-            expiry = Instant.now().plusSeconds(response.expires_in() - 60); // 60s buffer
-            log.info("Airwallex access token obtained, expires in {}s", response.expires_in());
+        if (response != null && response.get("access_token") != null) {
+            accessToken = (String) response.get("access_token");
+            Number expiresIn = (Number) response.get("expires_in");
+            expiry = Instant.now().plusSeconds(expiresIn.longValue() - 60); // 60s buffer
+            log.info("Airwallex access token obtained, expires in {}s", expiresIn);
         } else {
             throw new IllegalStateException("Failed to obtain Airwallex access token");
         }
     }
-
-    // Simple record for Airwallex auth response in Java 21
-    private record Response(String access_token, int expires_in) {}
 }

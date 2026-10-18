@@ -86,7 +86,10 @@ public class TreasuryControllerService {
         // Validación de idempotencia
         if (idempotencyService.isDuplicate(requestId)) {
             log.warn("Solicitud duplicada detectada (requestId={})", requestId);
-            return TreasuryEvaluationResponse.duplicate(requestId);
+            return TreasuryEvaluationResponse.builder()
+                .requestId(requestId)
+                .duplicate(true)
+                .build();
         }
 
         log.info("Iniciando evaluación de tesorería (requestId={})", requestId);
@@ -96,7 +99,10 @@ public class TreasuryControllerService {
             // 1. Cargar todas las cuentas de tesorería
             List<Account> accounts = accountRepository.findAll();
             if (accounts.isEmpty()) {
-                return TreasuryEvaluationResponse.empty(requestId);
+                return TreasuryEvaluationResponse.builder()
+                    .requestId(requestId)
+                    .empty(true)
+                    .build();
             }
 
             // 2. Analizar cada cuenta y generar decisiones
@@ -124,8 +130,8 @@ public class TreasuryControllerService {
                         executedActions.add(result);
                         log.info("Acción ejecutada: {} para cuenta {}", action.getType(), action.getAccountId());
                     } else {
-                        log.warn("Acción fallida: {} - {}", action.getType(), result.getErrorMessage());
-                        executedActions.add(result); // Incluir también las fallidas para trazabilidad
+                        log.warn("Acción fallida: {} - {}", action.getType(), result.getMessage());
+                        executedActions.add(result);
                     }
                 } catch (Exception e) {
                     log.error("Error ejecutando acción {}: {}", action.getType(), e.getMessage(), e);
@@ -247,15 +253,22 @@ public class TreasuryControllerService {
             return ExecutedAction.skipped(action, "Acción duplicada (idempotencia)");
         }
 
-        Account account = accountRepository.findById(action.getAccountId())
+        Long accountIdLong;
+        try {
+            accountIdLong = Long.valueOf(action.getAccountId());
+        } catch (NumberFormatException e) {
+            return ExecutedAction.failed(action, "ID de cuenta inválido: " + action.getAccountId());
+        }
+
+        Account account = accountRepository.findById(accountIdLong)
             .orElseThrow(() -> FinGuardException.accountNotFound(action.getAccountId()));
 
         if (account.isFrozen()) {
             throw FinGuardException.accountFrozen(action.getAccountId());
         }
 
-        BigDecimal amountToFund = action.getAmountNeeded();
-        if (amountToFund.compareTo(BigDecimal.ZERO) <= 0) {
+        BigDecimal amountToFund = action.getAmount();
+        if (amountToFund == null || amountToFund.compareTo(BigDecimal.ZERO) <= 0) {
             return ExecutedAction.skipped(action, "No se requiere financiamiento");
         }
 
@@ -266,12 +279,12 @@ public class TreasuryControllerService {
             account.getCurrency(),
             Status.PROCESSING,
             Direction.INCOMING,
-            null, // fuente externa
+            null,
             account.getAccountId(),
-            requestId
+            requestId,
+            requestId,
+            "Fortalecimiento de reserva de tesorería"
         );
-        txn.setDescription("Fortalecimiento de reserva de tesorería");
-        txn.setAirwallexReferenceId(requestId);
         transactionRepository.save(txn);
 
         // Aplicar reserva
@@ -292,7 +305,14 @@ public class TreasuryControllerService {
             return ExecutedAction.skipped(action, "Acción duplicada (idempotencia)");
         }
 
-        Account sourceAccount = accountRepository.findById(action.getAccountId())
+        Long accountIdLong;
+        try {
+            accountIdLong = Long.valueOf(action.getAccountId());
+        } catch (NumberFormatException e) {
+            return ExecutedAction.failed(action, "ID de cuenta inválido: " + action.getAccountId());
+        }
+
+        Account sourceAccount = accountRepository.findById(accountIdLong)
             .orElseThrow(() -> FinGuardException.accountNotFound(action.getAccountId()));
 
         String targetCurrency = action.getTargetCurrency();
@@ -327,7 +347,7 @@ public class TreasuryControllerService {
             return ExecutedAction.failed(action, "Conversión FX fallida: " + fxResponse.get("error"));
         }
 
-        // Actualizar balances
+        // Actualizar balances - usar accountId como String para el repositorio
         accountRepository.updateBalance(sourceAccount.getAccountId(), amount, false);
 
         // Buscar o crear cuenta destino
@@ -358,10 +378,10 @@ public class TreasuryControllerService {
             Direction.OUTGOING,
             sourceAccount.getAccountId(),
             "ACC_" + targetCurrency,
-            requestId
+            requestId,
+            (String) fxResponse.getOrDefault("reference_id", requestId),
+            String.format("Conversión FX: %s %s -> %s %s", amount, sourceAccount.getCurrency(), convertedAmount, targetCurrency)
         );
-        txn.setDescription(String.format("Conversión FX: %s %s -> %s %s", amount, sourceAccount.getCurrency(), convertedAmount, targetCurrency));
-        txn.setAirwallexReferenceId((String) fxResponse.getOrDefault("reference_id", requestId));
         transactionRepository.save(txn);
 
         idempotencyService.registerRequest(requestId);
@@ -376,21 +396,28 @@ public class TreasuryControllerService {
             return ExecutedAction.skipped(action, "Acción duplicada (idempotencia)");
         }
 
-        Account account = accountRepository.findById(action.getAccountId())
+        Long accountIdLong;
+        try {
+            accountIdLong = Long.valueOf(action.getAccountId());
+        } catch (NumberFormatException e) {
+            return ExecutedAction.failed(action, "ID de cuenta inválido: " + action.getAccountId());
+        }
+
+        Account account = accountRepository.findById(accountIdLong)
             .orElseThrow(() -> FinGuardException.accountNotFound(action.getAccountId()));
 
         Transaction txn = new Transaction(
             TransactionType.FEE,
-            action.getAmountNeeded(),
+            action.getAmount(),
             account.getCurrency(),
             Status.COMPLETED,
             Direction.OUTGOING,
             account.getAccountId(),
-            null, // obligación externa
-            requestId
+            null,
+            requestId,
+            requestId,
+            "Diferimiento de pagos por restricción de liquidez"
         );
-        txn.setDescription("Diferimiento de pagos por restricción de liquidez");
-        txn.setAirwallexReferenceId(requestId);
         transactionRepository.save(txn);
 
         idempotencyService.registerRequest(requestId);
@@ -402,21 +429,28 @@ public class TreasuryControllerService {
         log.warn("ESCALACIÓN DE TESORERÍA: {} para cuenta {} - monto: {}",
             action.getReason(), action.getAccountId(), action.getAmount());
 
-        Account account = accountRepository.findById(action.getAccountId())
+        Long accountIdLong;
+        try {
+            accountIdLong = Long.valueOf(action.getAccountId());
+        } catch (NumberFormatException e) {
+            return ExecutedAction.failed(action, "ID de cuenta inválido: " + action.getAccountId());
+        }
+
+        Account account = accountRepository.findById(accountIdLong)
             .orElseThrow(() -> FinGuardException.accountNotFound(action.getAccountId()));
 
         Transaction txn = new Transaction(
             TransactionType.FEE,
-            action.getAmountNeeded(),
+            action.getAmount(),
             account.getCurrency(),
             Status.COMPLETED,
             Direction.OUTGOING,
             account.getAccountId(),
             null,
-            requestId
+            requestId,
+            requestId,
+            "Escalación de tesorería - requiere intervención humana"
         );
-        txn.setDescription("Escalación de tesorería - requiere intervención humana");
-        txn.setAirwallexReferenceId(requestId);
         transactionRepository.save(txn);
 
         idempotencyService.registerRequest(requestId);
@@ -424,11 +458,16 @@ public class TreasuryControllerService {
         return ExecutedAction.success(action, "Escalación registrada - requiere aprobación ejecutiva");
     }
 
-    /**
-     * Calcula la reserva mínima requerida basada en volatilidad histórica.
-     */
+    // Helper methods
+    
     private BigDecimal calculateMinimumRequiredReserve(String accountId) {
-        Account account = accountRepository.findById(accountId)
+        Long accountIdLong;
+        try {
+            accountIdLong = Long.valueOf(accountId);
+        } catch (NumberFormatException e) {
+            return BigDecimal.ZERO;
+        }
+        Account account = accountRepository.findById(accountIdLong)
             .orElseThrow(() -> FinGuardException.accountNotFound(accountId));
         return account.getCurrentBalance().multiply(minimumReserveRatio).setScale(2, RoundingMode.HALF_UP);
     }
@@ -467,52 +506,64 @@ public class TreasuryControllerService {
     // ==================== CLASES DE MODELO INTERNO ====================
 
     public static class TreasuryEvaluationResponse {
-        private final String requestId;
-        private final Instant timestamp;
-        private final long executionTimeMs;
-        private final int totalAccounts;
-        private final List<AccountDecision> decisions;
-        private final List<ExecutedAction> executedActions;
-        private final BigDecimal totalLiquidity;
-        private final BigDecimal totalReserved;
-        private final boolean liquidityAdequate;
+        private String requestId;
+        private Instant timestamp;
+        private long executionTimeMs;
+        private int totalAccounts;
+        private List<AccountDecision> decisions;
+        private List<ExecutedAction> executedActions;
+        private BigDecimal totalLiquidity;
+        private BigDecimal totalReserved;
+        private boolean liquidityAdequate;
+        private boolean duplicate;
+        private boolean empty;
 
-        private TreasuryEvaluationResponse(Builder builder) {
-            this.requestId = builder.requestId;
-            this.timestamp = builder.timestamp;
-            this.executionTimeMs = builder.executionTimeMs;
-            this.totalAccounts = builder.totalAccounts;
-            this.decisions = Collections.unmodifiableList(new ArrayList<>(builder.decisions));
-            this.executedActions = Collections.unmodifiableList(new ArrayList<>(builder.executedActions));
-            this.totalLiquidity = builder.totalLiquidity;
-            this.totalReserved = builder.totalReserved;
-            this.liquidityAdequate = builder.liquidityAdequate;
+        private TreasuryEvaluationResponse() {}
+
+        public static Builder builder() {
+            return new Builder();
         }
 
-        public static TreasuryEvaluationResponse duplicate(String requestId) {
-            return new Builder()
-                .requestId(requestId)
-                .timestamp(Instant.now())
-                .totalAccounts(0)
-                .decisions(List.of())
-                .executedActions(List.of())
-                .totalLiquidity(BigDecimal.ZERO)
-                .totalReserved(BigDecimal.ZERO)
-                .liquidityAdequate(false)
-                .build();
-        }
+        public static class Builder {
+            private String requestId;
+            private Instant timestamp;
+            private long executionTimeMs;
+            private int totalAccounts;
+            private List<AccountDecision> decisions = new ArrayList<>();
+            private List<ExecutedAction> executedActions = new ArrayList<>();
+            private BigDecimal totalLiquidity = BigDecimal.ZERO;
+            private BigDecimal totalReserved = BigDecimal.ZERO;
+            private boolean liquidityAdequate = false;
+            private boolean duplicate = false;
+            private boolean empty = false;
 
-        public static TreasuryEvaluationResponse empty(String requestId) {
-            return new Builder()
-                .requestId(requestId)
-                .timestamp(Instant.now())
-                .totalAccounts(0)
-                .decisions(List.of())
-                .executedActions(List.of())
-                .totalLiquidity(BigDecimal.ZERO)
-                .totalReserved(BigDecimal.ZERO)
-                .liquidityAdequate(true)
-                .build();
+            public Builder requestId(String requestId) { this.requestId = requestId; return this; }
+            public Builder timestamp(Instant timestamp) { this.timestamp = timestamp; return this; }
+            public Builder executionTimeMs(long executionTimeMs) { this.executionTimeMs = executionTimeMs; return this; }
+            public Builder totalAccounts(int totalAccounts) { this.totalAccounts = totalAccounts; return this; }
+            public Builder decisions(List<AccountDecision> decisions) { this.decisions = decisions; return this; }
+            public Builder executedActions(List<ExecutedAction> executedActions) { this.executedActions = executedActions; return this; }
+            public Builder totalLiquidity(BigDecimal totalLiquidity) { this.totalLiquidity = totalLiquidity; return this; }
+            public Builder totalReserved(BigDecimal totalReserved) { this.totalReserved = totalReserved; return this; }
+            public Builder liquidityAdequate(boolean liquidityAdequate) { this.liquidityAdequate = liquidityAdequate; return this; }
+            public Builder duplicate(boolean duplicate) { this.duplicate = duplicate; return this; }
+            public Builder empty(boolean empty) { this.empty = empty; return this; }
+
+            public TreasuryEvaluationResponse build() {
+                TreasuryEvaluationResponse response = new TreasuryEvaluationResponse();
+                response.requestId = requestId;
+                response.timestamp = timestamp;
+                response.executionTimeMs = executionTimeMs;
+                response.totalAccounts = totalAccounts;
+                response.decisions = Collections.unmodifiableList(new ArrayList<>(decisions));
+                response.executedActions = Collections.unmodifiableList(new ArrayList<>(executedActions));
+                response.totalLiquidity = totalLiquidity;
+                response.totalReserved = totalReserved;
+                response.liquidityAdequate = liquidityAdequate;
+                response.duplicate = duplicate;
+                response.empty = empty;
+                return response;
+            }
         }
 
         // Getters
@@ -525,35 +576,13 @@ public class TreasuryControllerService {
         public BigDecimal getTotalLiquidity() { return totalLiquidity; }
         public BigDecimal getTotalReserved() { return totalReserved; }
         public boolean isLiquidityAdequate() { return liquidityAdequate; }
-
-        public static class Builder {
-            private String requestId;
-            private Instant timestamp;
-            private long executionTimeMs;
-            private int totalAccounts;
-            private List<AccountDecision> decisions = new ArrayList<>();
-            private List<ExecutedAction> executedActions = new ArrayList<>();
-            private BigDecimal totalLiquidity = BigDecimal.ZERO;
-            private BigDecimal totalReserved = BigDecimal.ZERO;
-            private boolean liquidityAdequate = false;
-
-            public Builder requestId(String requestId) { this.requestId = requestId; return this; }
-            public Builder timestamp(Instant timestamp) { this.timestamp = timestamp; return this; }
-            public Builder executionTimeMs(long executionTimeMs) { this.executionTimeMs = executionTimeMs; return this; }
-            public Builder totalAccounts(int totalAccounts) { this.totalAccounts = totalAccounts; return this; }
-            public Builder decisions(List<AccountDecision> decisions) { this.decisions = decisions; return this; }
-            public Builder executedActions(List<ExecutedAction> executedActions) { this.executedActions = executedActions; return this; }
-            public Builder totalLiquidity(BigDecimal totalLiquidity) { this.totalLiquidity = totalLiquidity; return this; }
-            public Builder totalReserved(BigDecimal totalReserved) { this.totalReserved = totalReserved; return this; }
-            public Builder liquidityAdequate(boolean liquidityAdequate) { this.liquidityAdequate = liquidityAdequate; return this; }
-
-            public TreasuryEvaluationResponse build() { return new TreasuryEvaluationResponse(this); }
-        }
+        public boolean isDuplicate() { return duplicate; }
+        public boolean isEmpty() { return empty; }
     }
 
     public static class AccountDecision {
-        private final String accountId;
-        private final String currency;
+        private String accountId;
+        private String currency;
         private TreasuryActionType action;
         private String reason;
         private PriorityLevel priority;
@@ -606,12 +635,12 @@ public class TreasuryControllerService {
     }
 
     public static class TreasuryAction {
-        private final String accountId;
-        private final TreasuryActionType type;
-        private final PriorityLevel priority;
-        private final BigDecimal amount;
-        private final String targetCurrency;
-        private final String reason;
+        private String accountId;
+        private TreasuryActionType type;
+        private PriorityLevel priority;
+        private BigDecimal amount;
+        private String targetCurrency;
+        private String reason;
 
         public TreasuryAction(String accountId, TreasuryActionType type,
                               PriorityLevel priority, BigDecimal amount,
@@ -634,10 +663,10 @@ public class TreasuryControllerService {
     }
 
     public static class ExecutedAction {
-        private final TreasuryAction action;
-        private final boolean successful;
-        private final String message;
-        private final Instant executedAt;
+        private TreasuryAction action;
+        private boolean successful;
+        private String message;
+        private Instant executedAt;
 
         private ExecutedAction(TreasuryAction action, boolean successful, String message) {
             this.action = action;

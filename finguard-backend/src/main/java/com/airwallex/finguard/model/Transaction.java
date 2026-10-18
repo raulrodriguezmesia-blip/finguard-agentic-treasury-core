@@ -86,21 +86,20 @@ public class Transaction {
     }
 
     public Transaction(TransactionType type, BigDecimal amount, String currency,
-                       Status status, String sourceAccountId,
-                       String destinationAccountId, String transactionId) {
+                       Status status, Direction direction,
+                       String sourceAccountId, String destinationAccountId,
+                       String transactionId, String airwallexReferenceId, String description) {
         this();
         this.type = type;
         this.amount = amount;
         this.currency = currency;
         this.status = status;
+        this.direction = direction;
         this.sourceAccountId = sourceAccountId;
         this.destinationAccountId = destinationAccountId;
         this.transactionId = transactionId;
-    }
-
-    @PreUpdate
-    protected void onUpdate() {
-        this.updatedAt = Instant.now();
+        this.airwallexReferenceId = airwallexReferenceId;
+        this.description = description;
     }
 
     // --- Getters & Setters ---
@@ -151,6 +150,11 @@ public class Transaction {
 
     public Instant getUpdatedAt() { return updatedAt; }
     public void setUpdatedAt(Instant updatedAt) { this.updatedAt = updatedAt; }
+
+    @PreUpdate
+    protected void onUpdate() {
+        this.updatedAt = Instant.now();
+    }
 
     @Override
     public boolean equals(Object o) {

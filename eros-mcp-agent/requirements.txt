@@ -2,7 +2,7 @@
 # Python dependencies for the MCP server and EROS reasoning engine
 
 # MCP Protocol
-mcp[cli]>=1.0.0
+mcp[cli]>=1.0.0,<2.0.0
 
 # FastAPI for REST endpoints (optional, for health checks)
 fastapi>=0.104.0
