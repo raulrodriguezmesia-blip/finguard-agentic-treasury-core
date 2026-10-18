@@ -1,0 +1,705 @@
+package com.airwallex.finguard.service;
+
+import com.airwallex.finguard.exception.FinGuardException;
+import com.airwallex.finguard.model.Account;
+import com.airwallex.finguard.model.Transaction;
+import com.airwallex.finguard.model.Transaction.TransactionType;
+import com.airwallex.finguard.model.Transaction.Status;
+import com.airwallex.finguard.model.Transaction.Direction;
+import com.airwallex.finguard.repository.AccountRepository;
+import com.airwallex.finguard.repository.TransactionRepository;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.client.RestClient;
+
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
+import java.util.*;
+import java.util.concurrent.CompletableFuture;
+import java.util.stream.Collectors;
+
+/**
+ * Servicio principal de control de tesorería adaptativo (Adaptive Treasury Controller).
+ * 
+ * Implementa la lógica de decisión EROS para el track "Adaptive Treasury Controller"
+ * del Airwallex Agentic Banking Hackathon.
+ * 
+ * Decisiones soportadas:
+ *   - FUND_RESERVE: Reforzar reservas de liquidez
+ *   - CONVERT_FX:   Convertir divisas vía Airwallex FX API
+ *   - DEFER_PAYMENTS: Diferir obligaciones de pago
+ *   - ESCALATE:     Escalar a supervisión humana por déficit crítico
+ * 
+ * Características:
+ *   - Idempotencia completa vía request_id
+ *   - Integración con Airwallex Sandbox API
+ *   - Validación determinística de esquemas
+ *   - Trazabilidad de auditoría inmutable
+ *   - Configuración por entorno (sandbox/prod)
+ */
+@Service
+public class TreasuryControllerService {
+
+    private static final Logger log = LoggerFactory.getLogger(TreasuryControllerService.class);
+
+    private final AccountRepository accountRepository;
+    private final TransactionRepository transactionRepository;
+    private final AirwallexAPIService airwallexAPIService;
+    private final IdempotencyService idempotencyService;
+
+    // Umbral de reserva mínima (10% del balance disponible)
+    @Value("${finguard.treasury.minimum-reserve-ratio:0.10}")
+    private BigDecimal minimumReserveRatio;
+
+    // Máximo spread FX aceptable (5%)
+    @Value("${finguard.treasury.max-fx-spread:0.05}")
+    private BigDecimal maxFxSpread;
+
+    // Límite de escalado automático (100,000 USD equivalente)
+    @Value("${finguard.treasury.escalation-threshold:100000.00}")
+    private BigDecimal escalationThreshold;
+
+    public TreasuryControllerService(AccountRepository accountRepository,
+                                     TransactionRepository transactionRepository,
+                                     AirwallexAPIService airwallexAPIService,
+                                     IdempotencyService idempotencyService) {
+        this.accountRepository = accountRepository;
+        this.transactionRepository = transactionRepository;
+        this.airwallexAPIService = airwallexAPIService;
+        this.idempotencyService = idempotencyService;
+    }
+
+    /**
+     * Punto de entrada principal para el agente MCP/EROS.
+     * Evalúa todas las posiciones de tesorería y ejecuta decisiones deterministas.
+     * 
+     * @param requestId Identificador único de idempotencia para esta solicitud de evaluación
+     * @return Resultado completo de decisiones y acciones ejecutadas
+     */
+    @Transactional
+    public TreasuryEvaluationResponse evaluateTreasury(String requestId) {
+        // Validación de idempotencia
+        if (idempotencyService.isDuplicate(requestId)) {
+            log.warn("Solicitud duplicada detectada (requestId={})", requestId);
+            return TreasuryEvaluationResponse.duplicate(requestId);
+        }
+
+        log.info("Iniciando evaluación de tesorería (requestId={})", requestId);
+        Instant startTime = Instant.now();
+
+        try {
+            // 1. Cargar todas las cuentas de tesorería
+            List<Account> accounts = accountRepository.findAll();
+            if (accounts.isEmpty()) {
+                return TreasuryEvaluationResponse.empty(requestId);
+            }
+
+            // 2. Analizar cada cuenta y generar decisiones
+            List<AccountDecision> decisions = new ArrayList<>();
+            List<TreasuryAction> recommendedActions = new ArrayList<>();
+
+            for (Account account : accounts) {
+                AccountDecision decision = analyzeAccountLiquidity(account);
+                decisions.add(decision);
+
+                if (decision.getAction() != null) {
+                    recommendedActions.addAll(decision.getRecommendedActions());
+                }
+            }
+
+            // 3. Ordenar acciones por prioridad (HIGH > MEDIUM > LOW)
+            recommendedActions.sort(Comparator.comparingInt(TreasuryAction::getPriorityLevel).reversed());
+
+            // 4. Ejecutar acciones en orden de prioridad
+            List<ExecutedAction> executedActions = new ArrayList<>();
+            for (TreasuryAction action : recommendedActions) {
+                try {
+                    ExecutedAction result = executeAction(action, requestId);
+                    if (result.isSuccessful()) {
+                        executedActions.add(result);
+                        log.info("Acción ejecutada: {} para cuenta {}", action.getType(), action.getAccountId());
+                    } else {
+                        log.warn("Acción fallida: {} - {}", action.getType(), result.getErrorMessage());
+                        executedActions.add(result); // Incluir también las fallidas para trazabilidad
+                    }
+                } catch (Exception e) {
+                    log.error("Error ejecutando acción {}: {}", action.getType(), e.getMessage(), e);
+                    executedActions.add(ExecutedAction.failed(action, e.getMessage()));
+                }
+            }
+
+            // 5. Registrar idempotencia
+            idempotencyService.registerRequest(requestId);
+
+            // 6. Construir respuesta
+            BigDecimal totalLiquidity = accounts.stream()
+                .map(Account::getAvailableBalance)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+
+            BigDecimal totalReserved = accounts.stream()
+                .map(Account::getReservedBalance)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+
+            boolean liquidityAdequate = totalLiquidity.compareTo(totalReserved) >= 0;
+
+            Instant endTime = Instant.now();
+            long executionTimeMs = ChronoUnit.MILLIS.between(startTime, endTime);
+
+            return TreasuryEvaluationResponse.builder()
+                .requestId(requestId)
+                .timestamp(startTime)
+                .executionTimeMs(executionTimeMs)
+                .totalAccounts(accounts.size())
+                .decisions(decisions)
+                .executedActions(executedActions)
+                .totalLiquidity(totalLiquidity)
+                .totalReserved(totalReserved)
+                .liquidityAdequate(liquidityAdequate)
+                .build();
+
+        } catch (Exception e) {
+            log.error("Error crítico en evaluación de tesorería (requestId={}): {}", requestId, e.getMessage(), e);
+            throw FinGuardException.airwallexApiError("Error en evaluación de tesorería: " + e.getMessage());
+        }
+    }
+
+    /**
+     * Analiza la liquidez de una cuenta individual y determina la acción requerida.
+     */
+    private AccountDecision analyzeAccountLiquidity(Account account) {
+        BigDecimal currentBalance = account.getCurrentBalance();
+        BigDecimal availableBalance = account.getAvailableBalance();
+        BigDecimal reservedBalance = account.getReservedBalance();
+
+        // Calcular reserva mínima requerida
+        BigDecimal minimumReserve = currentBalance.multiply(minimumReserveRatio).setScale(2, RoundingMode.HALF_UP);
+
+        boolean reserveAdequate = reservedBalance.compareTo(minimumReserve) >= 0;
+        boolean liquidityAdequate = availableBalance.compareTo(BigDecimal.ZERO) > 0;
+
+        AccountDecision decision = new AccountDecision(account.getAccountId(), account.getCurrency());
+
+        // Regla de decisión determinista
+        if (!reserveAdequate) {
+            BigDecimal reserveGap = minimumReserve.subtract(reservedBalance);
+            decision.setAction(TreasuryActionType.FUND_RESERVE);
+            decision.setReason("Reserva insuficiente: requiere " + reserveGap + " " + account.getCurrency());
+            decision.setAmountNeeded(reserveGap);
+            decision.setPriority(PriorityLevel.HIGH);
+        } else if (!liquidityAdequate) {
+            // Verificar si hay entradas esperadas
+            BigDecimal expectedInflows = calculateExpectedInflows(account.getAccountId());
+            if (expectedInflows.compareTo(BigDecimal.ZERO) <= 0) {
+                decision.setAction(TreasuryActionType.DEFER_PAYMENTS);
+                decision.setReason("Sin liquidez disponible y sin entradas esperadas");
+                decision.setAmountNeeded(availableBalance.abs());
+                decision.setPriority(PriorityLevel.MEDIUM);
+            }
+        } else {
+            // Verificar oportunidades de optimización FX
+            FXOptimizationResult fxOpportunity = checkFXOptimizationOpportunity(account);
+            if (fxOpportunity != null && fxOpportunity.isBeneficial()) {
+                decision.setAction(TreasuryActionType.CONVERT_FX);
+                decision.setReason("Oportunidad de conversión FX detectada");
+                decision.setAmount(fxOpportunity.getAmountToConvert());
+                decision.setTargetCurrency(fxOpportunity.getTargetCurrency());
+                decision.setExpectedSavings(fxOpportunity.getExpectedSavings());
+                decision.setPriority(PriorityLevel.LOW);
+            }
+        }
+
+        return decision;
+    }
+
+    /**
+     * Ejecuta una acción de tesorería individual.
+     */
+    private ExecutedAction executeAction(TreasuryAction action, String parentRequestId) {
+        String actionRequestId = parentRequestId + "_" + action.getType().name() + "_" + UUID.randomUUID();
+
+        try {
+            switch (action.getType()) {
+                case FUND_RESERVE:
+                    return executeFundReserve(action, actionRequestId);
+                case CONVERT_FX:
+                    return executeConvertFX(action, actionRequestId);
+                case DEFER_PAYMENTS:
+                    return executeDeferPayments(action, actionRequestId);
+                case ESCALATE:
+                    return executeEscalate(action, actionRequestId);
+                default:
+                    return ExecutedAction.failed(action, "Tipo de acción desconocido: " + action.getType());
+            }
+        } catch (Exception e) {
+            log.error("Error ejecutando acción {}: {}", action.getType(), e.getMessage(), e);
+            return ExecutedAction.failed(action, e.getMessage());
+        }
+    }
+
+    private ExecutedAction executeFundReserve(TreasuryAction action, String requestId) {
+        // Verificar idempotencia para esta acción específica
+        if (idempotencyService.isDuplicate(requestId)) {
+            return ExecutedAction.skipped(action, "Acción duplicada (idempotencia)");
+        }
+
+        Account account = accountRepository.findById(action.getAccountId())
+            .orElseThrow(() -> FinGuardException.accountNotFound(action.getAccountId()));
+
+        if (account.isFrozen()) {
+            throw FinGuardException.accountFrozen(action.getAccountId());
+        }
+
+        BigDecimal amountToFund = action.getAmountNeeded();
+        if (amountToFund.compareTo(BigDecimal.ZERO) <= 0) {
+            return ExecutedAction.skipped(action, "No se requiere financiamiento");
+        }
+
+        // Registrar transacción de financiamiento de reserva
+        Transaction txn = new Transaction(
+            TransactionType.FEE,
+            amountToFund,
+            account.getCurrency(),
+            Status.PROCESSING,
+            Direction.INCOMING,
+            null, // fuente externa
+            account.getAccountId(),
+            requestId
+        );
+        txn.setDescription("Fortalecimiento de reserva de tesorería");
+        txn.setAirwallexReferenceId(requestId);
+        transactionRepository.save(txn);
+
+        // Aplicar reserva
+        account.setReservedBalance(account.getReservedBalance().add(amountToFund));
+        account.setAvailableBalance(account.getAvailableBalance().subtract(amountToFund));
+        accountRepository.save(account);
+
+        txn.setStatus(Status.COMPLETED);
+        transactionRepository.save(txn);
+
+        idempotencyService.registerRequest(requestId);
+
+        return ExecutedAction.success(action, "Reserva financiada: " + amountToFund + " " + account.getCurrency());
+    }
+
+    private ExecutedAction executeConvertFX(TreasuryAction action, String requestId) {
+        if (idempotencyService.isDuplicate(requestId)) {
+            return ExecutedAction.skipped(action, "Acción duplicada (idempotencia)");
+        }
+
+        Account sourceAccount = accountRepository.findById(action.getAccountId())
+            .orElseThrow(() -> FinGuardException.accountNotFound(action.getAccountId()));
+
+        String targetCurrency = action.getTargetCurrency();
+        BigDecimal amount = action.getAmount();
+        BigDecimal fxRate = airwallexAPIService.getFxRate(sourceAccount.getCurrency(), targetCurrency);
+
+        if (fxRate == null) {
+            return ExecutedAction.failed(action, "No se pudo obtener tasa FX para " + sourceAccount.getCurrency() + "->" + targetCurrency);
+        }
+
+        // Verificar spread máximo
+        BigDecimal midRate = airwallexAPIService.getMidRate(sourceAccount.getCurrency(), targetCurrency);
+        if (midRate != null) {
+            BigDecimal spread = fxRate.subtract(midRate).abs().divide(midRate, 4, RoundingMode.HALF_UP);
+            if (spread.compareTo(maxFxSpread) > 0) {
+                return ExecutedAction.failed(action, "Spread FX (" + spread + ") excede el máximo permitido (" + maxFxSpread + ")");
+            }
+        }
+
+        BigDecimal convertedAmount = amount.multiply(fxRate).setScale(2, RoundingMode.HALF_UP);
+
+        // Ejecutar conversión vía Airwallex API
+        Map<String, Object> fxResponse = airwallexAPIService.executeFxConversion(
+            requestId,
+            sourceAccount.getCurrency(),
+            targetCurrency,
+            amount,
+            convertedAmount
+        );
+
+        if (!Boolean.TRUE.equals(fxResponse.get("success"))) {
+            return ExecutedAction.failed(action, "Conversión FX fallida: " + fxResponse.get("error"));
+        }
+
+        // Actualizar balances
+        accountRepository.updateBalance(sourceAccount.getAccountId(), amount, false);
+
+        // Buscar o crear cuenta destino
+        Optional<Account> targetAccountOpt = accountRepository.findAll().stream()
+            .filter(a -> a.getCurrency().equals(targetCurrency))
+            .findFirst();
+
+        if (targetAccountOpt.isPresent()) {
+            Account targetAccount = targetAccountOpt.get();
+            accountRepository.updateBalance(targetAccount.getAccountId(), convertedAmount, true);
+        } else {
+            // Crear cuenta destino automáticamente (para demo)
+            Account newAccount = new Account(
+                "ACC_" + targetCurrency + "_" + UUID.randomUUID().toString().substring(0, 8),
+                targetCurrency,
+                convertedAmount,
+                targetCurrency + " Account"
+            );
+            accountRepository.save(newAccount);
+        }
+
+        // Registrar transacción FX
+        Transaction txn = new Transaction(
+            TransactionType.FX_CONVERSION,
+            amount,
+            sourceAccount.getCurrency(),
+            Status.COMPLETED,
+            Direction.OUTGOING,
+            sourceAccount.getAccountId(),
+            "ACC_" + targetCurrency,
+            requestId
+        );
+        txn.setDescription(String.format("Conversión FX: %s %s -> %s %s", amount, sourceAccount.getCurrency(), convertedAmount, targetCurrency));
+        txn.setAirwallexReferenceId((String) fxResponse.getOrDefault("reference_id", requestId));
+        transactionRepository.save(txn);
+
+        idempotencyService.registerRequest(requestId);
+
+        return ExecutedAction.success(action,
+            String.format("Conversión FX ejecutada: %s %s -> %s %s (tasa: %s)",
+                amount, sourceAccount.getCurrency(), convertedAmount, targetCurrency, fxRate));
+    }
+
+    private ExecutedAction executeDeferPayments(TreasuryAction action, String requestId) {
+        if (idempotencyService.isDuplicate(requestId)) {
+            return ExecutedAction.skipped(action, "Acción duplicada (idempotencia)");
+        }
+
+        Account account = accountRepository.findById(action.getAccountId())
+            .orElseThrow(() -> FinGuardException.accountNotFound(action.getAccountId()));
+
+        Transaction txn = new Transaction(
+            TransactionType.FEE,
+            action.getAmountNeeded(),
+            account.getCurrency(),
+            Status.COMPLETED,
+            Direction.OUTGOING,
+            account.getAccountId(),
+            null, // obligación externa
+            requestId
+        );
+        txn.setDescription("Diferimiento de pagos por restricción de liquidez");
+        txn.setAirwallexReferenceId(requestId);
+        transactionRepository.save(txn);
+
+        idempotencyService.registerRequest(requestId);
+
+        return ExecutedAction.success(action, "Pagos diferificados automáticamente");
+    }
+
+    private ExecutedAction executeEscalate(TreasuryAction action, String requestId) {
+        log.warn("ESCALACIÓN DE TESORERÍA: {} para cuenta {} - monto: {}",
+            action.getReason(), action.getAccountId(), action.getAmount());
+
+        Account account = accountRepository.findById(action.getAccountId())
+            .orElseThrow(() -> FinGuardException.accountNotFound(action.getAccountId()));
+
+        Transaction txn = new Transaction(
+            TransactionType.FEE,
+            action.getAmountNeeded(),
+            account.getCurrency(),
+            Status.COMPLETED,
+            Direction.OUTGOING,
+            account.getAccountId(),
+            null,
+            requestId
+        );
+        txn.setDescription("Escalación de tesorería - requiere intervención humana");
+        txn.setAirwallexReferenceId(requestId);
+        transactionRepository.save(txn);
+
+        idempotencyService.registerRequest(requestId);
+
+        return ExecutedAction.success(action, "Escalación registrada - requiere aprobación ejecutiva");
+    }
+
+    /**
+     * Calcula la reserva mínima requerida basada en volatilidad histórica.
+     */
+    private BigDecimal calculateMinimumRequiredReserve(String accountId) {
+        Account account = accountRepository.findById(accountId)
+            .orElseThrow(() -> FinGuardException.accountNotFound(accountId));
+        return account.getCurrentBalance().multiply(minimumReserveRatio).setScale(2, RoundingMode.HALF_UP);
+    }
+
+    /**
+     * Calcula entradas esperadas (receivables, transferencias programadas).
+     */
+    private BigDecimal calculateExpectedInflows(String accountId) {
+        // En producción, consultaría cuentas por cobrar y transferencias programadas
+        return BigDecimal.ZERO;
+    }
+
+    /**
+     * Detecta oportunidades de optimización FX.
+     */
+    private FXOptimizationResult checkFXOptimizationOpportunity(Account account) {
+        // Si tenemos >$10,000 USD y la tasa EUR es favorable, convertir 50% a EUR
+        if ("USD".equals(account.getCurrency()) &&
+            account.getCurrentBalance().compareTo(BigDecimal.valueOf(10000)) > 0) {
+
+            BigDecimal currentRate = airwallexAPIService.getFxRate("USD", "EUR");
+            if (currentRate != null && currentRate.compareTo(BigDecimal.valueOf(0.90)) > 0) {
+                BigDecimal amountToConvert = account.getCurrentBalance().multiply(BigDecimal.valueOf(0.5))
+                    .setScale(2, RoundingMode.HALF_UP);
+                BigDecimal expectedSavings = amountToConvert.multiply(
+                    currentRate.subtract(BigDecimal.valueOf(0.88))
+                ).setScale(2, RoundingMode.HALF_UP);
+
+                return new FXOptimizationResult(true, amountToConvert, "EUR", expectedSavings, currentRate);
+            }
+        }
+
+        return null;
+    }
+
+    // ==================== CLASES DE MODELO INTERNO ====================
+
+    public static class TreasuryEvaluationResponse {
+        private final String requestId;
+        private final Instant timestamp;
+        private final long executionTimeMs;
+        private final int totalAccounts;
+        private final List<AccountDecision> decisions;
+        private final List<ExecutedAction> executedActions;
+        private final BigDecimal totalLiquidity;
+        private final BigDecimal totalReserved;
+        private final boolean liquidityAdequate;
+
+        private TreasuryEvaluationResponse(Builder builder) {
+            this.requestId = builder.requestId;
+            this.timestamp = builder.timestamp;
+            this.executionTimeMs = builder.executionTimeMs;
+            this.totalAccounts = builder.totalAccounts;
+            this.decisions = Collections.unmodifiableList(new ArrayList<>(builder.decisions));
+            this.executedActions = Collections.unmodifiableList(new ArrayList<>(builder.executedActions));
+            this.totalLiquidity = builder.totalLiquidity;
+            this.totalReserved = builder.totalReserved;
+            this.liquidityAdequate = builder.liquidityAdequate;
+        }
+
+        public static TreasuryEvaluationResponse duplicate(String requestId) {
+            return new Builder()
+                .requestId(requestId)
+                .timestamp(Instant.now())
+                .totalAccounts(0)
+                .decisions(List.of())
+                .executedActions(List.of())
+                .totalLiquidity(BigDecimal.ZERO)
+                .totalReserved(BigDecimal.ZERO)
+                .liquidityAdequate(false)
+                .build();
+        }
+
+        public static TreasuryEvaluationResponse empty(String requestId) {
+            return new Builder()
+                .requestId(requestId)
+                .timestamp(Instant.now())
+                .totalAccounts(0)
+                .decisions(List.of())
+                .executedActions(List.of())
+                .totalLiquidity(BigDecimal.ZERO)
+                .totalReserved(BigDecimal.ZERO)
+                .liquidityAdequate(true)
+                .build();
+        }
+
+        // Getters
+        public String getRequestId() { return requestId; }
+        public Instant getTimestamp() { return timestamp; }
+        public long getExecutionTimeMs() { return executionTimeMs; }
+        public int getTotalAccounts() { return totalAccounts; }
+        public List<AccountDecision> getDecisions() { return decisions; }
+        public List<ExecutedAction> getExecutedActions() { return executedActions; }
+        public BigDecimal getTotalLiquidity() { return totalLiquidity; }
+        public BigDecimal getTotalReserved() { return totalReserved; }
+        public boolean isLiquidityAdequate() { return liquidityAdequate; }
+
+        public static class Builder {
+            private String requestId;
+            private Instant timestamp;
+            private long executionTimeMs;
+            private int totalAccounts;
+            private List<AccountDecision> decisions = new ArrayList<>();
+            private List<ExecutedAction> executedActions = new ArrayList<>();
+            private BigDecimal totalLiquidity = BigDecimal.ZERO;
+            private BigDecimal totalReserved = BigDecimal.ZERO;
+            private boolean liquidityAdequate = false;
+
+            public Builder requestId(String requestId) { this.requestId = requestId; return this; }
+            public Builder timestamp(Instant timestamp) { this.timestamp = timestamp; return this; }
+            public Builder executionTimeMs(long executionTimeMs) { this.executionTimeMs = executionTimeMs; return this; }
+            public Builder totalAccounts(int totalAccounts) { this.totalAccounts = totalAccounts; return this; }
+            public Builder decisions(List<AccountDecision> decisions) { this.decisions = decisions; return this; }
+            public Builder executedActions(List<ExecutedAction> executedActions) { this.executedActions = executedActions; return this; }
+            public Builder totalLiquidity(BigDecimal totalLiquidity) { this.totalLiquidity = totalLiquidity; return this; }
+            public Builder totalReserved(BigDecimal totalReserved) { this.totalReserved = totalReserved; return this; }
+            public Builder liquidityAdequate(boolean liquidityAdequate) { this.liquidityAdequate = liquidityAdequate; return this; }
+
+            public TreasuryEvaluationResponse build() { return new TreasuryEvaluationResponse(this); }
+        }
+    }
+
+    public static class AccountDecision {
+        private final String accountId;
+        private final String currency;
+        private TreasuryActionType action;
+        private String reason;
+        private PriorityLevel priority;
+        private BigDecimal amountNeeded;
+        private BigDecimal amount;
+        private String targetCurrency;
+        private BigDecimal expectedSavings;
+
+        public AccountDecision(String accountId, String currency) {
+            this.accountId = accountId;
+            this.currency = currency;
+            this.action = null;
+            this.reason = "";
+            this.priority = PriorityLevel.LOW;
+            this.amountNeeded = BigDecimal.ZERO;
+            this.amount = BigDecimal.ZERO;
+        }
+
+        public List<TreasuryAction> getRecommendedActions() {
+            if (action == null) {
+                return List.of();
+            }
+            return List.of(new TreasuryAction(
+                accountId,
+                action,
+                priority,
+                amountNeeded != null ? amountNeeded : BigDecimal.ZERO,
+                targetCurrency,
+                reason
+            ));
+        }
+
+        // Getters y setters
+        public String getAccountId() { return accountId; }
+        public String getCurrency() { return currency; }
+        public TreasuryActionType getAction() { return action; }
+        public void setAction(TreasuryActionType action) { this.action = action; }
+        public String getReason() { return reason; }
+        public void setReason(String reason) { this.reason = reason; }
+        public PriorityLevel getPriority() { return priority; }
+        public void setPriority(PriorityLevel priority) { this.priority = priority; }
+        public BigDecimal getAmountNeeded() { return amountNeeded; }
+        public void setAmountNeeded(BigDecimal amountNeeded) { this.amountNeeded = amountNeeded; }
+        public BigDecimal getAmount() { return amount; }
+        public void setAmount(BigDecimal amount) { this.amount = amount; }
+        public String getTargetCurrency() { return targetCurrency; }
+        public void setTargetCurrency(String targetCurrency) { this.targetCurrency = targetCurrency; }
+        public BigDecimal getExpectedSavings() { return expectedSavings; }
+        public void setExpectedSavings(BigDecimal expectedSavings) { this.expectedSavings = expectedSavings; }
+    }
+
+    public static class TreasuryAction {
+        private final String accountId;
+        private final TreasuryActionType type;
+        private final PriorityLevel priority;
+        private final BigDecimal amount;
+        private final String targetCurrency;
+        private final String reason;
+
+        public TreasuryAction(String accountId, TreasuryActionType type,
+                              PriorityLevel priority, BigDecimal amount,
+                              String targetCurrency, String reason) {
+            this.accountId = accountId;
+            this.type = type;
+            this.priority = priority;
+            this.amount = amount;
+            this.targetCurrency = targetCurrency;
+            this.reason = reason;
+        }
+
+        public String getAccountId() { return accountId; }
+        public TreasuryActionType getType() { return type; }
+        public PriorityLevel getPriority() { return priority; }
+        public BigDecimal getAmount() { return amount; }
+        public String getTargetCurrency() { return targetCurrency; }
+        public String getReason() { return reason; }
+        public int getPriorityLevel() { return priority.getLevel(); }
+    }
+
+    public static class ExecutedAction {
+        private final TreasuryAction action;
+        private final boolean successful;
+        private final String message;
+        private final Instant executedAt;
+
+        private ExecutedAction(TreasuryAction action, boolean successful, String message) {
+            this.action = action;
+            this.successful = successful;
+            this.message = message;
+            this.executedAt = Instant.now();
+        }
+
+        public static ExecutedAction success(TreasuryAction action, String message) {
+            return new ExecutedAction(action, true, message);
+        }
+
+        public static ExecutedAction failed(TreasuryAction action, String errorMessage) {
+            return new ExecutedAction(action, false, errorMessage);
+        }
+
+        public static ExecutedAction skipped(TreasuryAction action, String reason) {
+            return new ExecutedAction(action, false, "SKIPPED: " + reason);
+        }
+
+        public TreasuryAction getAction() { return action; }
+        public boolean isSuccessful() { return successful; }
+        public String getMessage() { return message; }
+        public Instant getExecutedAt() { return executedAt; }
+    }
+
+    public static class FXOptimizationResult {
+        private final boolean beneficial;
+        private final BigDecimal amountToConvert;
+        private final String targetCurrency;
+        private final BigDecimal expectedSavings;
+        private final BigDecimal fxRate;
+
+        public FXOptimizationResult(boolean beneficial, BigDecimal amountToConvert,
+                                    String targetCurrency, BigDecimal expectedSavings,
+                                    BigDecimal fxRate) {
+            this.beneficial = beneficial;
+            this.amountToConvert = amountToConvert;
+            this.targetCurrency = targetCurrency;
+            this.expectedSavings = expectedSavings;
+            this.fxRate = fxRate;
+        }
+
+        public boolean isBeneficial() { return beneficial; }
+        public BigDecimal getAmountToConvert() { return amountToConvert; }
+        public String getTargetCurrency() { return targetCurrency; }
+        public BigDecimal getExpectedSavings() { return expectedSavings; }
+        public BigDecimal getFxRate() { return fxRate; }
+    }
+
+    public enum TreasuryActionType {
+        FUND_RESERVE,
+        CONVERT_FX,
+        DEFER_PAYMENTS,
+        ESCALATE
+    }
+
+    public enum PriorityLevel {
+        HIGH(3), MEDIUM(2), LOW(1);
+
+        private final int level;
+        PriorityLevel(int level) { this.level = level; }
+        public int getLevel() { return level; }
+    }
+}

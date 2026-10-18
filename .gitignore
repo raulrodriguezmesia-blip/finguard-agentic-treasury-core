@@ -1,0 +1,72 @@
+# ============================================================================
+# FinGuard Agentic Treasury Core - .gitignore
+# ============================================================================
+
+# --- Credenciales y secretos (NUNCA subir al repositorio) ---
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*.crt
+secrets/
+*.secret
+
+# --- Java / Maven ---
+target/
+*.class
+*.jar
+*.war
+*.ear
+*.zip
+.mvn/
+.mvn/maven.config
+.idea/
+*.iml
+*.ipr
+*.iws
+.classpath
+.project
+.settings/
+
+# --- Python ---
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+venv/
+env/
+.venv/
+.env/
+pip-log.txt
+pip-delete-this-directory.txt
+.tox/
+.coverage
+.cache
+nosetests.xml
+coverage.xml
+*.cover
+*.log
+
+# --- Docker ---
+.dockerignore
+
+# --- OS ---
+.DS_Store
+Thumbs.db
+*.log
+
+# --- Kubernetes / Kustomize ---
+/kustomization.yaml
+
+# --- IDE ---
+.vscode/
+*.swp
+*.swo
+*~
+
+# ============================================================================
+# ⚠️ IMPORTANTE: .env contiene credenciales de Airwallex Sandbox.
+# No subir este archivo bajo ninguna circunstancia.
+# ============================================================================

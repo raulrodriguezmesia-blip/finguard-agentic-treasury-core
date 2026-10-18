@@ -1,0 +1,76 @@
+spring:
+  profiles:
+    active: sandbox
+  datasource:
+    url: jdbc:postgresql://localhost:5432/finguard
+    username: finguard
+    password: finguard123
+    driver-class-name: org.postgresql.Driver
+  jpa:
+    hibernate:
+      ddl-auto: update
+    show-sql: false
+    properties:
+      hibernate:
+        format_sql: true
+    open-in-view: false
+  jackson:
+    serialization:
+      write-dates-as-timestamps: false
+
+---
+spring:
+  config:
+    activate:
+      on-profile: sandbox
+  datasource:
+    url: jdbc:postgresql://postgres:5432/finguard
+  jpa:
+    properties:
+      hibernate:
+        dialect: org.hibernate.dialect.PostgreSQLDialect
+
+---
+spring:
+  config:
+    activate:
+      on-profile: prod
+  datasource:
+    url: ${DATABASE_URL}
+    username: ${DB_USERNAME}
+    password: ${DB_PASSWORD}
+  jpa:
+    properties:
+      hibernate:
+        dialect: org.hibernate.dialect.PostgreSQLDialect
+
+# Airwallex Configuration
+airwallex:
+  api-base-url: ${AIRWALLEX_API_BASE_URL:https://api.sandbox.airwallex.com}
+  client-id: ${AIRWALLEX_CLIENT_ID}
+  api-key: ${AIRWALLEX_API_KEY}
+  webhook-secret: ${AIRWALLEX_WEBHOOK_SECRET}
+  timeout: 5000
+  max-retries: 3
+
+# Application Properties
+server:
+  port: ${PORT:8080}
+  servlet:
+    context-path: /api/v1
+
+# Security (to be enhanced)
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics
+  endpoint:
+    health:
+      show-details: always
+
+logging:
+  level:
+    com.airwallex.finguard: INFO
+    org.springframework.web: INFO
+    org.hibernate.SQL: DEBUG
