@@ -69,6 +69,8 @@ services:
       context: ./eros-mcp-agent
       dockerfile: Dockerfile
     container_name: eros-mcp-agent
+    stdin_open: true
+    tty: true
     environment:
       FINGUARD_BACKEND_URL: http://finguard-backend:8080
       MCP_LOG_LEVEL: INFO
