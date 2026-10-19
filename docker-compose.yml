@@ -71,6 +71,7 @@ services:
     container_name: eros-mcp-agent
     stdin_open: true
     tty: true
+    command: ["sh", "-c", "sleep infinity"]
     environment:
       FINGUARD_BACKEND_URL: http://finguard-backend:8080
       MCP_LOG_LEVEL: INFO
