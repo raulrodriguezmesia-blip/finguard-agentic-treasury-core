@@ -1,0 +1,43 @@
+# Perfil de prueba: H2 en memoria, sin dependencias externas
+spring:
+  datasource:
+    url: jdbc:h2:mem:testdb;DB_CLOSE_DELAY=-1;MODE=PostgreSQL
+    driver-class-name: org.h2.Driver
+    username: sa
+    password:
+  jpa:
+    hibernate:
+      ddl-auto: create-drop
+    properties:
+      hibernate:
+        dialect: org.hibernate.dialect.H2Dialect
+        format_sql: false
+    hibernate:
+      use_new_id_generator_mappings: false
+  auto-commit: true
+
+# Desactivar Airwallex para pruebas
+airwallex:
+  api-base-url: http://localhost:9999
+  client-id: test
+  api-key: test
+  timeout: 1000
+  max-retries: 0
+
+# Logging reducido para tests
+logging:
+  level:
+    com.airwallex.finguard: WARN
+    org.springframework: WARN
+    org.hibernate: ERROR
+
+# Puerto para tests
+server:
+  port: 0
+
+# Actuator deshabilitado en tests
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health

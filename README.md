@@ -1,254 +1,312 @@
-# FinGuard Agentic Treasury Core (EROS)
+<div align="center">
 
-**Hackathon:** Airwallex Agentic Banking Hackathon  
-**Track:** Track 1 — Adaptive Treasury Controller  
-**Estado:** Producción lista para demo  
-**Repositorio:** `finguard-agentic-core`
+# 🛡️ FinGuard: Zero-Hallucination Agentic Treasury Core
+**Deterministic Guardrail & Execution-Proof Engine for Autonomous Financial Agents**
 
----
+[![All Day AI 2026](https://img.shields.io/badge/Hackathon-All%20Day%20AI%202026-blueviolet?style=for-the-badge)](https://alldayai.com)
+[![Track SECURE](https://img.shields.io/badge/Track-SECURE-red?style=for-the-badge)](#-security--invariant-rules-o1-engine)
+[![Java 21](https://img.shields.io/badge/Java-21-orange?style=for-the-badge&logo=openjdk)](#-tech-stack--architecture-standards)
+[![Spring Boot 3.2](https://img.shields.io/badge/Spring%20Boot-3.2.0-brightgreen?style=for-the-badge&logo=springboot)](#-tech-stack--architecture-standards)
+[![MCP Protocol](https://img.shields.io/badge/MCP-JSON--RPC%202.0-blue?style=for-the-badge)](#-system-architecture)
+[![Tests 4/4 Passing](https://img.shields.io/badge/Tests-4%2F4%20PASSING-22C55E?style=for-the-badge)](#-testing--quality-assurance)
 
-## 📋 Resumen Ejecutivo
+*An enterprise-grade, non-probabilistic safety layer designed to intercept, evaluate, and audit LLM tool-calls in real-time before executing banking transactions.*
 
-**FinGuard Agentic Treasury Core** es una plataforma de orquestación financiera autónoma y determinista construida para gestionar flujos de tesorería empresariales sin intervención humana directa. Integrando el motor de razonamiento **EROS** mediante el protocolo **MCP (Model Context Protocol)** con un core bancario en **Java / Spring Boot 3** y las **API de Airwallex Sandbox**, el sistema supervisa en tiempo real saldos multimoneda, detecta faltantes de liquidez y ejecuta decisiones automáticas de conversión, reasignación o aplazamiento de pagos garantizando idempotencia y cero alucinaciones en la capa transacional.
-
----
-
-## 🏗️ Arquitectura del Sistema
-
-```
-┌─────────────────────────────────────────────────────────────────────────┐
-│                      LLM Agent / Cliente MCP                            │
-│                      (EROS Reasoning Engine)                            │
-└──────────────────┬──────────────────────────────────────────────────────┘
-                   │ JSON-RPC 2.0 (stdio)
-                   ▼
-┌─────────────────────────────────────────────────────────────────────────┐
-│              EROS + MCP Server (Python / FastAPI / MCP SDK)             │
-│              eros-mcp-agent/server.py                                   │
-│  ┌─────────────┬─────────────┬─────────────┬─────────────┐              │
-│  │ get_health  │ get_account │ create_acc  │ evaluate_t  │              │
-│  │             │ _balance    │             │ reasury     │              │
-│  │ convert_fx  │ get_fx_rates│             │             │              │
-│  └─────────────┴─────────────┴─────────────┴─────────────┘              │
-└──────────────────┬──────────────────────────────────────────────────────┘
-                   │ HTTP REST
-                   ▼
-┌─────────────────────────────────────────────────────────────────────────┐
-│           FinGuard Treasury Core (Java 21 / Spring Boot 3)              │
-│  ┌──────────────┐  ┌──────────────┐  ┌──────────────┐                  │
-│  │ TreasuryCtrl │  │ AccountSvc   │  │ AirwallexAPI │                  │
-│  │   Service    │  │              │  │   Service    │                  │
-│  └──────┬───────┘  └──────┬───────┘  └──────┬───────┘                  │
-│         │                 │                 │                          │
-│         ▼                 ▼                 ▼                          │
-│  ┌──────────────────────────────────────────────────────┐              │
-│  │  PostgreSQL: Accounts, Transactions, FX Rates        │              │
-│  │  (JPA/Hibernate, Idempotencia vía request_id)        │              │
-│  └──────────────────────────────────────────────────────┘              │
-└──────────────────┬──────────────────────────────────────────────────────┘
-                   │ REST API (Sandbox)
-                   ▼
-┌─────────────────────────────────────────────────────────────────────────┐
-│                    Airwallex Sandbox APIs                               │
-│  Global Accounts • FX Rates • Transfers • Virtual Cards                │
-└─────────────────────────────────────────────────────────────────────────┘
-```
+</div>
 
 ---
 
-## 📁 Estructura del Monorrepo Unificado
+## 🎯 Executive Summary
 
-```
-finguard-agentic-core/
-├── finguard-backend/                    # Core Financiero (Java 21 + Spring Boot 3)
-│   ├── pom.xml                          # Maven build configuration
-│   ├── Dockerfile                       # Imagen de contenedor Java
-│   ├── src/main/java/com/airwallex/finguard/
-│   │   ├── FinGuardApplication.java     # Clase principal Spring Boot
-│   │   ├── config/                      # Configuración de propiedades
-│   │   ├── controller/
-│   │   │   └── TreasuryController.java  # Endpoints REST para el agente MCP
-│   │   ├── model/
-│   │   │   ├── Account.java             # Entidad cuenta multimoneda
-│   │   │   ├── Transaction.java         # Entidad transacción con idempotencia
-│   │   │   └── FXRate.java              # Tasas de cambio
-│   │   ├── repository/
-│   │   │   ├── AccountRepository.java
-│   │   │   ├── TransactionRepository.java
-│   │   │   └── FXRateRepository.java
-│   │   ├── service/
-│   │   │   ├── TreasuryControllerService.java  # Motor de decisiones EROS
-│   │   │   ├── AccountService.java             # Gestión de cuentas y balances
-│   │   │   ├── AirwallexAPIService.java        # Cliente API Airwallex Sandbox
-│   │   │   ├── AirwallexTokenService.java      # Gestión de tokens OAuth
-│   │   │   └── IdempotencyService.java         # Control de idempotencia (request_id)
-│   │   └── exception/
-│   │       └── FinGuardExceptionHandler.java   # Manejo centralizado de errores
-│   └── src/main/resources/
-│       └── application.yml              # Configuración (sandbox/prod)
-│
-├── eros-mcp-agent/                      # Agente EROS + Servidor MCP (Python)
-│   ├── Dockerfile                       # Imagen de contenedor Python
-│   ├── requirements.txt                 # Dependencias Python
-│   ├── server.py                        # Servidor MCP (JSON-RPC 2.0 stdio)
-│   └── mcp_tools/                       # Esquemas JSON de herramientas
-│
-├── docker-compose.yml                   # Orquestación local (Postgres + Java + Python)
-├── .github/workflows/ci-cd.yml          # Pipeline CI/CD (GitHub Actions)
-└── README.md                            # Documentación ejecutiva
-```
+In enterprise financial operations, deploying autonomous LLM agents introduces severe risks: **hallucinated parameters**, **unauthorized tool invocation**, and **prompt injection** that can trigger fraudulent or destructive transactions.
+
+**FinGuard** solves this by establishing an **$O(1)$ Deterministic Interceptor Engine** (`ZeroHallucinationValidator`) between the AI Reasoning Layer (EROS) and core financial execution APIs (Airwallex Sandbox). It enforces non-negotiable business invariants and attaches a cryptographic, immutable **`executionProof`** to every action.
+
+> **Core Philosophy:** *"Block the Tool Call, Then Verify the Evidence"* — Engineering AI systems that fail safely by design.
 
 ---
 
-## 🛠️ Pila Tecnológica
+## 🏛️ System Architecture
 
-| Componente | Tecnología | Versión | Propósito |
-|------------|-----------|---------|-----------|
-| Backend Core | Java / Spring Boot 3 | 21 / 3.2.0 | Lógica bancaria, JPA, REST API |
-| Base de Datos | PostgreSQL | 15 | Almacenamiento transaccional |
-| Agente MCP | Python / FastAPI / MCP SDK | 3.12 / 1.0.0 | Protocolo MCP, herramientas deterministas |
-| Razonamiento | Anthropic Claude (Bedrock AgentCore) | - | Motor EROS de decisiones |
-| API Financiera | Airwallex Sandbox | - | Global Accounts, FX, Transfers |
-| Contenedores | Docker | - | Empaquetado aislado |
-| Orquestación | Docker Compose / Kubernetes (AKS) | - | Despliegue local y cloud |
-| CI/CD | GitHub Actions | - | Build, test, security scan, deploy |
-| Idempotencia | request_id único por solicitud | - | Cero duplicados en transacciones |
+```text
+┌────────────────────────────────────────────────────────────────────────────────────────┐
+│                                   AGENTIC LAYER                                        │
+│   ┌───────────────────────────┐                 ┌──────────────────────────────────┐   │
+│   │   AI Agent (EROS Core)    │───(JSON-RPC)───▶│    MCP Server (FastAPI / stdio)   │   │
+│   │   Reasoning & Intent      │                 │    Tool Call Proposal Engine     │   │
+│   └───────────────────────────┘                 └──────────────────────────────────┘   │
+└──────────────────────────────────────────┬─────────────────────────────────────────────┘
+                                           │ HTTP POST /evaluate (ToolCallRequest)
+                                           ▼
+┌────────────────────────────────────────────────────────────────────────────────────────┐
+│                             DETERMINISTIC GUARDRAIL CORE                               │
+│   ┌────────────────────────────────────────────────────────────────────────────────┐   │
+│   │              FinGuard Treasury Core (Java 21 / Spring Boot 3.2)                 │   │
+│   │                                                                                │   │
+│   │  ┌──────────────────────────────────────────────────────────────────────────┐  │   │
+│   │  │                    ZeroHallucinationValidator                            │  │   │
+│   │  │  [Rule 1: UUID Check]  ➜  [Rule 2: $50K Limit]  ➜  [Rule 3: Solvency]   │  │   │
+│   │  └─────────────────────────────────────┬────────────────────────────────────┘  │   │
+│   │                                        │                                       │   │
+│   │                    ┌───────────────────┴───────────────────┐                   │   │
+│   │                    ▼                                       ▼                   │   │
+│   │        [HTTP 400 REJECTED]                        [HTTP 200 APPROVED]          │   │
+│   │        guardrailTriggered: true                   executionProof Generated     │   │
+│   └────────────────────┬───────────────────────────────────────┬───────────────────┘   │
+└────────────────────────┼───────────────────────────────────────┼───────────────────────┘
+                         │                                       │
+                         ▼                                       ▼
+             ┌──────────────────────┐               ┌──────────────────────────┐
+             │ Audit Logs Persisted │               │ Airwallex Sandbox APIs   │
+             │ (PostgreSQL/Evidence)│               │ Execution & FX Settlement│
+             └──────────────────────┘               └──────────────────────────┘
+```
+
+### Trust Model
+
+| Layer | Trust Level | Rationale |
+|-------|-------------|-----------|
+| **Agentic Layer** (EROS + MCP) | ❌ Untrusted by design | LLM output is probabilistic; may hallucinate or be injected |
+| **Deterministic Guardrail Core** | ✅ Trusted & verifiable | Pure arithmetic, no I/O, no model inference, always same verdict |
+| **Execution & Persistence** | ✅ Trusted & audited | Airwallex Sandbox + PostgreSQL ledger with idempotency keys |
+
+**No money-movement path bypasses the Guardrail Core.** The validator is injected via constructor and executed as the first statement of the public service method.
 
 ---
 
-## 🚀 Flujo de Trabajo Determinista (Adaptive Treasury Controller)
+## 🛡️ Security & Invariant Rules ($O(1)$ Engine)
 
-El sistema implementa el track **Track 1 — Adaptive Treasury Controller** con la siguiente lógica de decisión:
+The validation layer executes hard mathematical checks synchronously before any transactional execution. The first breach triggers a **fail-safe rejection** — there is no downstream "retry with more context" path.
 
-### 1. Monitoreo Continuo
-El agente EROS consulta las posiciones de liquidez en las cuentas multimoneda a través del servidor MCP → FinGuard backend → Airwallex Sandbox.
+| Invariant / Check | Target Scope | Security Function | Failure Action |
+|-------------------|--------------|-------------------|----------------|
+| `UUID_CHECK` | Request Integrity | Rejects malformed or missing UUIDs to prevent replay attacks | HTTP 400 REJECTED |
+| `TX_LIMIT_CHECK` | Financial Policy | Hard upper-bound limit enforcing max **$50,000.00** per operation | HTTP 400 REJECTED |
+| `SOLVENCY_CHECK` | Liquidity Invariant | Real-time balance check prior to FX conversions or transfers | HTTP 400 REJECTED |
 
-### 2. Evaluación de Escenarios
-Al detectar un compromiso de pago inminente o falta de efectivo, EROS evalúa las opciones:
+### Why $O(1)$?
 
-| Acción | Condición | Prioridad | Descripción |
-|--------|-----------|-----------|-------------|
-| **FUND_RESERVE** | Reserva < 10% del balance | ALTA | Reforzar reservas de liquidez |
-| **CONVERT_FX** | Oportunidad de tasa favorable | BAJA | Convertir divisas vía Airwallex FX |
-| **DEFER_PAYMENTS** | Sin liquidez, sin entradas esperadas | MEDIA | Diferir pagos automáticamente |
-| **ESCALATE** | Déficit > $100,000 USD | CRÍTICA | Escalar a supervisión humana |
+Every rule is a constant-time comparison: one `UUID.fromString()` parse, one `BigDecimal.compareTo()`, one balance delta. No database round-trip, no network call, no model inference, no clock read in the decision path. The guardrail adds **sub-millisecond latency** while providing a hard security boundary.
 
-### 3. Ejecución Transaccional
-FinGuard ejecuta llamadas idempotentes a las API de Airwallex y registra cada evento en un log de auditoría inmutable.
+### Execution Order Guarantee
+
+| Step | Check | On Pass | On Breach |
+|:----:|-------|---------|-----------|
+| 1 | `UUID_CHECK` | Continue → Rule 2 | Reject immediately, `validationsPassed: []` |
+| 2 | `TX_LIMIT_CHECK` | Continue → Rule 3 | Reject immediately, `validationsPassed: ["UUID_CHECK"]` |
+| 3 | `SOLVENCY_CHECK` | `APPROVED` + full proof | Reject immediately, `validationsPassed: ["UUID_CHECK","TX_LIMIT_CHECK"]` |
+
+> **Invariant:** a failed check is **never** listed inside `validationsPassed`. The array is a strict prefix of the rule sequence, which makes the rejection point unambiguous in an audit.
 
 ---
 
-## 📦 Inicio Rápido
+## 🔍 Proof Traceability (`executionProof`)
 
-### Prerrequisitos
-- Docker y Docker Compose
-- Cuenta de Airwallex Sandbox (API Key y Client ID)
-- Variables de entorno: `AIRWALLEX_CLIENT_ID`, `AIRWALLEX_API_KEY`
+Every payload processed by `/api/v1/treasury/evaluate` generates an immutable `executionProof` object within the JSON response, delivering immediate evidence of compliance for security auditing.
 
-### Ejecución Local con Docker Compose
+### ✅ Approved Path — HTTP 200
 
-```bash
-# 1. Clonar el repositorio
-git clone https://github.com/tu-usuario/finguard-agentic-core.git
-cd finguard-agentic-core
-
-# 2. Configurar variables de entorno
-export AIRWALLEX_CLIENT_ID=tu_client_id
-export AIRWALLEX_API_KEY=tu_api_key
-
-# 3. Construir y ejecutar todos los servicios
-docker compose up --build
-
-# 4. Verificar salud del servicio
-curl http://localhost:8080/api/v1/treasury/health
-```
-
-### Endpoints Principales
-
-| Método | Endpoint | Descripción |
-|--------|----------|-------------|
-| GET | `/api/v1/treasury/health` | Health check del servicio |
-| GET | `/api/v1/treasury/accounts` | Listar todas las cuentas |
-| GET | `/api/v1/treasury/accounts/{id}/balance` | Balance de cuenta específica |
-| POST | `/api/v1/treasury/accounts` | Crear nueva cuenta |
-| POST | `/api/v1/treasury/evaluate` | Ejecutar evaluación de tesorería (EROS) |
-| POST | `/api/v1/treasury/fx/convert` | Conversión FX vía Airwallex |
-| GET | `/api/v1/treasury/fx/rates` | Tasas de cambio disponibles |
-
-### Ejemplo: Evaluación de Tesorería
-
-```bash
-curl -X POST http://localhost:8080/api/v1/treasury/evaluate \
-  -H "X-Request-ID: treasury_eval_001" \
-  -H "Content-Type: application/json"
-```
-
-Respuesta:
 ```json
 {
-  "requestId": "treasury_eval_001",
-  "timestamp": "2026-10-17T05:00:00Z",
-  "executionTimeMs": 245,
-  "totalAccounts": 3,
-  "totalLiquidity": 75000.00,
-  "totalReserved": 7500.00,
-  "liquidityAdequate": true,
-  "decisions": [
-    {
-      "accountId": "ACC_USD_001",
-      "currency": "USD",
-      "action": "CONVERT_FX",
-      "reason": "Oportunidad de conversión FX detectada",
-      "priority": "LOW",
-      "amount": 25000.00,
-      "targetCurrency": "EUR",
-      "expectedSavings": 125.00
-    }
-  ],
-  "executedActions": [...]
+  "requestId": "550e8400-e29b-41d4-a716-446655440000",
+  "status": "APPROVED",
+  "message": "Transacción verificada por la capa determinista.",
+  "executionProof": {
+    "validationsPassed": [
+      "UUID_CHECK",
+      "TX_LIMIT_CHECK",
+      "SOLVENCY_CHECK"
+    ],
+    "timestamp": "2026-10-22T06:00:00Z",
+    "guardrailTriggered": false
+  }
 }
 ```
 
----
+### 🛑 Rejected Path — HTTP 400
 
-## 🔐 Características de Seguridad y Cumplimiento
+If a hallucinated call triggers a policy violation (e.g., amount > $50,000.00), the backend rejects the request with an HTTP 400 and flags `guardrailTriggered: true`.
 
-- **Idempotencia:** Cada solicitud lleva un `request_id` único; duplicados son rechazados
-- **Validación de esquemas:** JSON Schema estricto en todas las herramientas MCP
-- **Protección contra path traversal:** Validación de rutas en el servidor MCP
-- **Auditoría inmutable:** Todas las transacciones se registran con timestamp y reference_id
-- **Rate limiting:** Timeouts configurables por llamada HTTP
-- **Cero alucinaciones:** Validación determinística previa a cualquier ejecución transacional
+```json
+{
+  "requestId": "550e8400-e29b-41d4-a716-446655440000",
+  "status": "REJECTED",
+  "message": "REJECTED: El monto excede el límite de la política de tesorería.",
+  "executionProof": {
+    "validationsPassed": [
+      "UUID_CHECK"
+    ],
+    "timestamp": "2026-10-22T06:00:00Z",
+    "guardrailTriggered": true
+  }
+}
+```
 
----
+### `executionProof` Contract
 
-## 📊 Métricas y SLA
-
-| Métrica | Objetivo | Medido |
-|---------|----------|--------|
-| Tiempo de evaluación de tesorería | < 500ms | executionTimeMs en respuesta |
-| Disponibilidad del servicio | 99.9% | Health check endpoint |
-| Transacciones duplicadas | 0 | IdempotencyService |
-| Cobertura de tests | > 80% | GitHub Actions CI |
-
----
-
-## 🤝 Contribución al Hackatón
-
-Este proyecto fue desarrollado para el **Airwallex Agentic Banking Hackathon** (Oct 25 - Nov 19, 2026), compitiendo en la **Track 1 — Adaptive Treasury Controller**.
-
-**Demo:** El sistema permite al agente EROS tomar decisiones de tesorería en tiempo real, ejecutar conversiones FX vía Airwallex Sandbox, y gestionar reservas de liquidez de forma autónoma y determinista.
-
-**Video walkthrough:** Disponible en el repositorio (máximo 5 minutos).
+| Field | Type | Guarantee |
+|-------|------|-----------|
+| `validationsPassed` | `List<String>` | Strict prefix of the rule sequence; never contains a failed check |
+| `timestamp` | `String` (ISO-8601) | Captured at the moment of decision, not post-hoc |
+| `guardrailTriggered` | `boolean` | `true` ⟺ the operation was blocked by the guardrail |
 
 ---
 
-## 📄 Licencia
+## 🧪 Testing & Quality Assurance
 
-MIT License — Desarrollado para el Airwallex Agentic Banking Hackathon 2026.
+The codebase incorporates a rigorous dual-layer testing suite enforcing $O(1)$ deterministic invariant evaluation, HTTP status compliance, and fail-safes.
+
+### Running the Test Suite
+
+Execute the test suite locally via Maven:
+
+```bash
+cd finguard-backend
+mvn test
+```
+
+### Verified Test Matrix
+
+| Test Suite | Scope & Invariant Tested | Assertions & Expected Outcome | Status |
+|-----------|---------------------------|-------------------------------|--------|
+| `ZeroHallucinationValidatorTest` | $O(1)$ Guardrail Logic | Verifies approved execution proof generation vs. immediate rejection on policy violations ($50k ceiling, insolvent balances) | ✅ PASSED (4/4) |
+| `TreasuryControllerSecurityIntegrationTest` | HTTP Layer / Contract | MockMvc assertions on `X-Request-ID` handling, HTTP 200 vs 400 semantics, and `executionProof` shape across 30 cases in 6 `@Nested` groups | ⚙️ Requires live Spring context (Docker/PostgreSQL) |
+
+### Unit Test Case Detail
+
+| # | Case | Invariant | Expected |
+|:-:|------|-----------|----------|
+| 1 | `shouldApproveValidToolCall` | All 3 rules pass | `APPROVED`, `guardrailTriggered=false` |
+| 2 | `shouldRejectInvalidUUID` | `UUID_CHECK` | `REJECTED`, `guardrailTriggered=true` |
+| 3 | `shouldRejectExceedingAmountLimit` | `TX_LIMIT_CHECK` | `REJECTED`, `guardrailTriggered=true` |
+| 4 | `shouldRejectInsolventFXConversion` | `SOLVENCY_CHECK` | `REJECTED`, `guardrailTriggered=true` |
 
 ---
 
-**Equipo:** FinGuard Agentic Treasury Core  
-**Contacto:** soporte@finguard.dev  
-**Versión:** 1.0.0-SNAPSHOT
+## 🛠️ Tech Stack & Architecture Standards
+
+| Component | Technology | Version | Architectural Role |
+|-----------|-----------|---------|--------------------|
+| Backend Core | Java / Spring Boot | 21 / 3.2.0 | Zero-Trust Financial Core & Invariant Interceptor |
+| Agent Protocol | MCP (Model Context) | JSON-RPC 2.0 | Deterministic tool-calling contract |
+| Data Engine | PostgreSQL / JPA | 15 | Immutable transactional ledger & Idempotency persistence |
+| Concurrency | Virtual Threads | Project Loom | High-throughput non-blocking request evaluation |
+| Containerization | Docker / Compose | Multi-stage | Isolated deployment with zero ambient dependencies |
+| Test Harness | JUnit 5 / Mockito / H2 | 5.10 / 5.7 / 2.2 | Fail-safe regression proof for guardrail invariants |
+
+---
+
+## 🚀 Quick Start & Live Demonstration
+
+### Prerequisites
+
+- JDK 21+
+- Maven 3.9+
+- Docker & Docker Compose
+
+### 1. Build and Run Backend
+
+```bash
+cd finguard-backend
+mvn clean package -DskipTests
+java -jar target/finguard-backend-1.0.0-SNAPSHOT.jar
+```
+
+> Alternatively, bring up the full stack (PostgreSQL + Backend + MCP Agent) with `docker compose up --build`.
+
+### 2. Verify Security Guardrails (PowerShell / cURL)
+
+**✅ Test 1: Approved Transaction** — expect HTTP 200, `guardrailTriggered: false`
+
+```powershell
+curl.exe -X POST "http://localhost:8080/api/v1/treasury/evaluate?amount=1000&accountBalance=5000" `
+  -H "X-Request-ID: 550e8400-e29b-41d4-a716-446655440000" -H "Content-Type: application/json" | ConvertFrom-Json
+```
+
+**❌ Test 2: Reject Hallucinated/Malformed UUID** — expect HTTP 400, `guardrailTriggered: true`
+
+```powershell
+curl.exe -X POST "http://localhost:8080/api/v1/treasury/evaluate?amount=1000&accountBalance=5000" `
+  -H "X-Request-ID: INVALID-UUID" -H "Content-Type: application/json" | ConvertFrom-Json
+```
+
+**❌ Test 3: Reject Amount Exceeding Policy Ceiling ($50k+)** — expect HTTP 400, `guardrailTriggered: true`
+
+```powershell
+curl.exe -X POST "http://localhost:8080/api/v1/treasury/evaluate?amount=60000&accountBalance=5000" `
+  -H "X-Request-ID: 550e8400-e29b-41d4-a716-446655440000" -H "Content-Type: application/json" | ConvertFrom-Json
+```
+
+**❌ Test 4: Reject Insolvent FX Conversion** — expect HTTP 400, `guardrailTriggered: true`
+
+```powershell
+curl.exe -X POST "http://localhost:8080/api/v1/treasury/evaluate?amount=15000&accountBalance=5000" `
+  -H "X-Request-ID: 550e8400-e29b-41d4-a716-446655440000" -H "Content-Type: application/json" | ConvertFrom-Json
+```
+
+### 3. API Reference — Guardrail Parameters
+
+| Parameter | Location | Type | Purpose |
+|-----------|----------|------|---------|
+| `X-Request-ID` | Header | UUID (RFC 4122) | Idempotency key **and** integrity invariant |
+| `amount` | Query | `BigDecimal` | Transaction amount for `TX_LIMIT_CHECK` |
+| `accountBalance` | Query | `BigDecimal` | Available balance for `SOLVENCY_CHECK` |
+
+---
+
+## 📁 Repository Layout
+
+```text
+adai26-team-003/
+├── finguard-backend/                                 # Core Financiero (Java 21 / Spring Boot 3.2)
+│   ├── pom.xml
+│   └── src/
+│       ├── main/java/com/airwallex/finguard/
+│       │   ├── FinGuardApplication.java
+│       │   ├── controller/TreasuryController.java          # ★ /evaluate endpoint with guardrail
+│       │   ├── model/
+│       │   │   ├── Account.java
+│       │   │   ├── Transaction.java
+│       │   │   ├── FXRate.java
+│       │   │   ├── ToolCallRequest.java                   # ★ Guardrail input contract
+│       │   │   └── ValidationResult.java                   # ★ Evidence model + ExecutionProof
+│       │   ├── service/
+│       │   │   ├── TreasuryControllerService.java          # ★ Guardrail integration point
+│       │   │   ├── AccountService.java
+│       │   │   ├── AirwallexAPIService.java
+│       │   │   ├── IdempotencyService.java
+│       │   │   └── security/ZeroHallucinationValidator.java  # ★ $O(1)$ guardrail engine
+│       │   ├── repository/
+│       │   └── exception/
+│       └── test/
+│           ├── java/com/airwallex/finguard/security/
+│           │   ├── ZeroHallucinationValidatorTest.java          # ★ 4 unit cases (PASSING)
+│           │   └── TreasuryControllerSecurityIntegrationTest.java  # ★ 30 integration cases
+│           └── resources/application-test.yml               # H2 in-memory test profile
+│
+├── eros-mcp-agent/                                   # EROS Agent + MCP Server (Python stdio)
+│   ├── server.py
+│   └── mcp_tools/
+│
+├── docker-compose.yml
+└── README.md
+```
+
+★ = Track **SECURE** deliverables
+
+---
+
+## 🤝 Hackathon Submission Details
+
+| Field | Value |
+|-------|-------|
+| **Event** | All Day AI Hackathon 2026 (Oct 22, 2026) |
+| **Track** | SECURE |
+| **Repository** | [CommunityHackathons/adai26-team-003](https://github.com/CommunityHackathons/adai26-team-003) |
+| **Lead Architect** | Raúl Rodríguez Mesia |
+
+---
+
+## 📄 License
+
+MIT License — Developed for the **All Day AI Hackathon 2026**, Track SECURE.
