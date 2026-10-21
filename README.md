@@ -11,7 +11,9 @@
 [![Tests 4/4 Passing](https://img.shields.io/badge/Tests-4%2F4%20PASSING-22C55E?style=for-the-badge)](#-testing--quality-assurance)
 
 *An enterprise-grade, non-probabilistic safety layer designed to intercept, evaluate, and audit LLM tool-calls in real-time before executing banking transactions.*
-
+## 📺 Demo Video Presentation
+> **Watch the full architectural walkthrough and live cURL demonstrations:**  
+> [![FinGuard Demo Video](https://img.youtube.com/vi/aZd8lEAbG_c/0.jpg)](https://youtu.be/aZd8lEAbG_c)
 </div>
 
 ---
