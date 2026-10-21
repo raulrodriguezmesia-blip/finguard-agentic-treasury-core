@@ -31,7 +31,7 @@ airwallex:
 server:
   port: ${PORT:8080}
   servlet:
-    context-path: /api/v1
+    context-path: /
 
 # Security (to be enhanced)
 management:
