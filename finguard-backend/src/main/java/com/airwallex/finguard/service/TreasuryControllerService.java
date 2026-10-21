@@ -2,12 +2,15 @@ package com.airwallex.finguard.service;
 
 import com.airwallex.finguard.exception.FinGuardException;
 import com.airwallex.finguard.model.Account;
+import com.airwallex.finguard.model.ToolCallRequest;
 import com.airwallex.finguard.model.Transaction;
 import com.airwallex.finguard.model.Transaction.TransactionType;
 import com.airwallex.finguard.model.Transaction.Status;
 import com.airwallex.finguard.model.Transaction.Direction;
+import com.airwallex.finguard.model.ValidationResult;
 import com.airwallex.finguard.repository.AccountRepository;
 import com.airwallex.finguard.repository.TransactionRepository;
+import com.airwallex.finguard.service.security.ZeroHallucinationValidator;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -51,6 +54,7 @@ public class TreasuryControllerService {
     private final TransactionRepository transactionRepository;
     private final AirwallexAPIService airwallexAPIService;
     private final IdempotencyService idempotencyService;
+    private final ZeroHallucinationValidator zeroHallucinationValidator;
 
     // Umbral de reserva mínima (10% del balance disponible)
     @Value("${finguard.treasury.minimum-reserve-ratio:0.10}")
@@ -65,13 +69,15 @@ public class TreasuryControllerService {
     private BigDecimal escalationThreshold;
 
     public TreasuryControllerService(AccountRepository accountRepository,
-                                     TransactionRepository transactionRepository,
-                                     AirwallexAPIService airwallexAPIService,
-                                     IdempotencyService idempotencyService) {
+                                      TransactionRepository transactionRepository,
+                                      AirwallexAPIService airwallexAPIService,
+                                      IdempotencyService idempotencyService,
+                                      ZeroHallucinationValidator zeroHallucinationValidator) {
         this.accountRepository = accountRepository;
         this.transactionRepository = transactionRepository;
         this.airwallexAPIService = airwallexAPIService;
         this.idempotencyService = idempotencyService;
+        this.zeroHallucinationValidator = zeroHallucinationValidator;
     }
 
     /**
@@ -79,17 +85,28 @@ public class TreasuryControllerService {
      * Evalúa todas las posiciones de tesorería y ejecuta decisiones deterministas.
      * 
      * @param requestId Identificador único de idempotencia para esta solicitud de evaluación
+     * @param amount Amount of the tool call (optional, for security validation)
+     * @param accountBalance Account balance (optional, for security validation)
      * @return Resultado completo de decisiones y acciones ejecutadas
      */
     @Transactional
-    public TreasuryEvaluationResponse evaluateTreasury(String requestId) {
-        // Validación de idempotencia
-        if (idempotencyService.isDuplicate(requestId)) {
-            log.warn("Solicitud duplicada detectada (requestId={})", requestId);
-            return TreasuryEvaluationResponse.builder()
+    public TreasuryEvaluationResponse evaluateTreasury(String requestId,
+                                                       BigDecimal amount,
+                                                       BigDecimal accountBalance) {
+        // 0. Validación Zero-Hallucination (guardrail de seguridad determinista)
+        ToolCallRequest toolCall = new ToolCallRequest(requestId, "CONVERT_FX", amount, null, accountBalance);
+        ValidationResult validation = zeroHallucinationValidator.validateToolCall(toolCall);
+        if (!"APPROVED".equals(validation.getStatus())) {
+            log.warn("Validación de seguridad fallida (requestId={}): {} - {}",
+                requestId, validation.getStatus(), validation.getMessage());
+            // Construir respuesta de error con executionProof incluido
+            TreasuryEvaluationResponse errorResponse = TreasuryEvaluationResponse.builder()
                 .requestId(requestId)
-                .duplicate(true)
+                .duplicate(false)
+                .empty(false)
+                .executionProof(validation.getExecutionProof())
                 .build();
+            return errorResponse;
         }
 
         log.info("Iniciando evaluación de tesorería (requestId={})", requestId);
@@ -517,6 +534,7 @@ public class TreasuryControllerService {
         private boolean liquidityAdequate;
         private boolean duplicate;
         private boolean empty;
+        private ValidationResult.ExecutionProof executionProof;
 
         private TreasuryEvaluationResponse() {}
 
@@ -536,6 +554,7 @@ public class TreasuryControllerService {
             private boolean liquidityAdequate = false;
             private boolean duplicate = false;
             private boolean empty = false;
+            private ValidationResult.ExecutionProof executionProof;
 
             public Builder requestId(String requestId) { this.requestId = requestId; return this; }
             public Builder timestamp(Instant timestamp) { this.timestamp = timestamp; return this; }
@@ -548,6 +567,7 @@ public class TreasuryControllerService {
             public Builder liquidityAdequate(boolean liquidityAdequate) { this.liquidityAdequate = liquidityAdequate; return this; }
             public Builder duplicate(boolean duplicate) { this.duplicate = duplicate; return this; }
             public Builder empty(boolean empty) { this.empty = empty; return this; }
+            public Builder executionProof(ValidationResult.ExecutionProof executionProof) { this.executionProof = executionProof; return this; }
 
             public TreasuryEvaluationResponse build() {
                 TreasuryEvaluationResponse response = new TreasuryEvaluationResponse();
@@ -562,6 +582,7 @@ public class TreasuryControllerService {
                 response.liquidityAdequate = liquidityAdequate;
                 response.duplicate = duplicate;
                 response.empty = empty;
+                response.executionProof = executionProof;
                 return response;
             }
         }
@@ -578,6 +599,7 @@ public class TreasuryControllerService {
         public boolean isLiquidityAdequate() { return liquidityAdequate; }
         public boolean isDuplicate() { return duplicate; }
         public boolean isEmpty() { return empty; }
+        public ValidationResult.ExecutionProof getExecutionProof() { return executionProof; }
     }
 
     public static class AccountDecision {

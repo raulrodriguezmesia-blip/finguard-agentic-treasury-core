@@ -8,7 +8,11 @@ import com.airwallex.finguard.service.AirwallexAPIService;
 import com.airwallex.finguard.exception.FinGuardException;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
+import com.airwallex.finguard.model.ToolCallRequest;
+import com.airwallex.finguard.model.ValidationResult;
 import org.springframework.web.bind.annotation.*;
+
+import java.math.BigDecimal;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -38,17 +42,28 @@ public class TreasuryController {
      * Evalúa todas las posiciones de tesorería y ejecuta decisiones deterministas.
      * 
      * Header: X-Request-ID: identificador único para idempotencia
+     * Parámetros opcionales para validación de seguridad (track SECURE):
+     *   - amount: monto de la tool call
+     *   - accountBalance: balance de la cuenta para validación de solvencia
      */
     @PostMapping("/evaluate")
     public ResponseEntity<TreasuryControllerService.TreasuryEvaluationResponse> evaluateTreasury(
-            @RequestHeader(value = "X-Request-ID", required = false) String requestId) {
+            @RequestHeader(value = "X-Request-ID", required = false) String requestId,
+            @RequestParam(value = "amount", required = false) BigDecimal amount,
+            @RequestParam(value = "accountBalance", required = false) BigDecimal accountBalance) {
 
         String effectiveRequestId = (requestId != null && !requestId.isEmpty()) 
             ? requestId 
             : "eval_" + UUID.randomUUID();
         
         TreasuryControllerService.TreasuryEvaluationResponse response = 
-            treasuryControllerService.evaluateTreasury(effectiveRequestId);
+            treasuryControllerService.evaluateTreasury(effectiveRequestId, amount, accountBalance);
+        
+        // Si la validación de seguridad falló, retornar 400 con executionProof
+        if (response.getExecutionProof() != null && response.getExecutionProof().isGuardrailTriggered()) {
+            return ResponseEntity.badRequest().body(response);
+        }
+        
         return ResponseEntity.ok(response);
     }
 
