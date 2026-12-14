@@ -1,25 +1,33 @@
 package com.airwallex.finguard.authorization;
 
 import org.springframework.data.jpa.repository.JpaRepository;
-import org.springframework.stereotype.Repository;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
 
 /**
  * Repositorio para persistencia de pruebas de autorización.
  * 
  * APPEND-ONLY: solo save(), nunca delete() ni update().
  * 
- * Soporta búsqueda por authorizationId y por actionHash.
+ * Soporta búsqueda por authorizationId, actionHash, y obtención del último proof
+ * para encadenamiento de hashes.
  */
-@Repository
-public interface AuthorizationProofRepository extends JpaRepository<AuthorizationProofEntity, String> {
+public interface AuthorizationProofRepository extends JpaRepository<AuthorizationProofEntity, UUID> {
 
     /**
-     * Busca pruebas por authorizationId.
+     * Obtiene el último proof ordenado por createdAt desc, id desc.
+     * Usado para encadenar previousProofHash.
      */
-    java.util.List<AuthorizationProofEntity> findByAuthorizationId(String authorizationId);
+    Optional<AuthorizationProofEntity> findTopByOrderByCreatedAtDescIdDesc();
 
     /**
-     * Busca pruebas por actionHash.
+     * Busca pruebas por authorizationId, ordenadas por createdAt asc, id asc.
      */
-    java.util.List<AuthorizationProofEntity> findByActionHash(String actionHash);
+    List<AuthorizationProofEntity> findByAuthorizationIdOrderByCreatedAtAscIdAsc(UUID authorizationId);
+
+    /**
+     * Busca pruebas por actionHash, ordenadas por createdAt asc, id asc.
+     */
+    List<AuthorizationProofEntity> findByActionHashOrderByCreatedAtAscIdAsc(String actionHash);
 }
