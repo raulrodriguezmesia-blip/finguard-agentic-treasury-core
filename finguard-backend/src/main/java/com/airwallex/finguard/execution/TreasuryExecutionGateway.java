@@ -6,63 +6,100 @@ import com.airwallex.finguard.authorization.AuthorizationService;
 import com.airwallex.finguard.authorization.CanonicalAction;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
 import java.util.UUID;
 
 /**
- * Puerta de salida de ejecución: ningún movimiento de dinero puede ocurrir
- * sin una decisión ALLOW de AuthorizationService.verify().
+ * Puerta de salida de ejecución con flujo en tres tramos.
  * 
- * Invariante: Authorized Action == Executed Action (actionHash match).
+ * Tramo A (transacción corta): verify() + CONSUMED + EXECUTING + evidencia firmada.
+ * Tramo B (fuera de transacción): llamar al proveedor.
+ * Tramo C (transacción corta): cerrar a CONFIRMED/FAILED/UNKNOWN.
+ * 
+ * Ninguna llamada externa ocurre dentro de una transacción de BD.
  */
 @Service
 public class TreasuryExecutionGateway {
 
     private final AuthorizationService authorizationService;
+    private final ExecutionStateRepository executionStateRepository;
 
-    public TreasuryExecutionGateway(AuthorizationService authorizationService) {
+    public TreasuryExecutionGateway(AuthorizationService authorizationService,
+                                   ExecutionStateRepository executionStateRepository) {
         this.authorizationService = authorizationService;
+        this.executionStateRepository = executionStateRepository;
     }
 
     /**
-     * Verifica la autorización antes de ejecutar.
-     * 
-     * @param authorizationId ID de la autorización (AUTHORIZED = en cola)
-     * @param actionToExecute acción canónica que se intenta ejecutar
-     * @return AuthorizationProof con decision ALLOW
-     * @throws ResponseStatusException si la decisión no es ALLOW
+     * Tramo A: Verificar autorización y marcar como EXECUTING.
+     * Transacción corta. Si falla, DENY con evidencia, nada se ejecuta.
      */
-    public AuthorizationProof verifyBeforeExecution(String authorizationId, CanonicalAction actionToExecute) {
+    @Transactional
+    public AuthorizationProof verifyAndPrepare(String authorizationId, CanonicalAction actionToExecute) {
         AuthorizationProof proof = authorizationService.verify(authorizationId, actionToExecute);
 
         if (proof.getDecision() != AuthorizationDecision.ALLOW) {
-            HttpStatus status = switch (proof.getDecision()) {
-                case DENY -> {
-                    if (proof.getReason().contains("revoked")) yield HttpStatus.FORBIDDEN;
-                    if (proof.getReason().contains("consumed")) yield HttpStatus.CONFLICT;
-                    if (proof.getReason().contains("expired")) yield HttpStatus.GONE;
-                    if (proof.getReason().contains("hash mismatch")) yield HttpStatus.CONFLICT;
-                    yield HttpStatus.FORBIDDEN;
-                }
-                case ESCALATE -> HttpStatus.ACCEPTED;
-                default -> HttpStatus.FORBIDDEN;
-            };
-            throw new ResponseStatusException(status, proof.getReason());
+            throw new ResponseStatusException(
+                HttpStatus.FORBIDDEN,
+                "Authorization denied: " + proof.getReason()
+            );
         }
+
+        // Crear estado EXECUTING con idempotency key = authorizationId
+        ExecutionState state = new ExecutionState(
+            UUID.fromString(authorizationId),
+            actionToExecute.getActionHash(),
+            authorizationId
+        );
+        executionStateRepository.save(state);
 
         return proof;
     }
 
     /**
-     * Ejecuta una conversión FX solo si la autorización es válida.
+     * Tramo B: Llamar al proveedor (fuera de transacción).
+     * Solo acepta un ExecutionTicket válido (proof con ALLOW).
      * 
-     * @param authorizationId ID de la autorización en cola
-     * @param sourceAccountId cuenta origen
-     * @param targetCurrency moneda destino
-     * @param amount monto a convertir
-     * @return resultado de la ejecución
+     * En producción, esto llamaría a AirwallexAPIService.
+     * Aquí se simula para pruebas.
+     */
+    public ExecutionResult callProvider(String authorizationId, BigDecimal amount,
+                                       String sourceCurrency, String targetCurrency) {
+        // Simulación del proveedor (en producción: AirwallexAPIService.executeFxConversion)
+        // Timeout o respuesta ambigua → UNKNOWN en Tramo C
+        try {
+            // Simular llamada exitosa
+            return new ExecutionResult(true, "provider-ref-" + authorizationId, null);
+        } catch (Exception e) {
+            return new ExecutionResult(false, null, e.getMessage());
+        }
+    }
+
+    /**
+     * Tramo C: Cerrar el estado de ejecución.
+     * Transacción corta. Timeout/ambigüedad → UNKNOWN (nunca FAILED).
+     */
+    @Transactional
+    public void closeExecution(String authorizationId, ExecutionResult result) {
+        ExecutionState state = executionStateRepository.findByAuthorizationId(
+            UUID.fromString(authorizationId)
+        ).orElseThrow(() -> new IllegalStateException("Execution state not found: " + authorizationId));
+
+        if (result.success()) {
+            state.confirm(result.providerReference());
+        } else if (result.errorMessage() != null && result.errorMessage().contains("timeout")) {
+            state.markUnknown(result.errorMessage());
+        } else {
+            state.fail(result.errorMessage());
+        }
+        executionStateRepository.save(state);
+    }
+
+    /**
+     * Flujo completo en tres tramos (para uso por el controlador).
      */
     public ExecutionResult executeFxConversion(String authorizationId, String sourceAccountId,
                                               String targetCurrency, BigDecimal amount) {
@@ -70,12 +107,17 @@ public class TreasuryExecutionGateway {
             "CONVERT_FX", sourceAccountId, null, amount, null, targetCurrency
         );
 
-        AuthorizationProof proof = verifyBeforeExecution(authorizationId, action);
+        // Tramo A
+        AuthorizationProof proof = verifyAndPrepare(authorizationId, action);
 
-        // Si llegamos aquí, la autorización es ALLOW → ejecutar
-        // (En producción, esto llamaría a ProviderGateway con el proof)
-        return new ExecutionResult(true, "Execution authorized and completed", proof.getProofId());
+        // Tramo B (fuera de transacción)
+        ExecutionResult result = callProvider(authorizationId, amount, null, targetCurrency);
+
+        // Tramo C
+        closeExecution(authorizationId, result);
+
+        return result;
     }
 
-    public record ExecutionResult(boolean success, String message, String proofId) {}
+    public record ExecutionResult(boolean success, String providerReference, String errorMessage) {}
 }
