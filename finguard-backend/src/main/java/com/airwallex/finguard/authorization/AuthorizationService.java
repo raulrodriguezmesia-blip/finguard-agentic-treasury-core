@@ -1,19 +1,20 @@
 package com.airwallex.finguard.authorization;
 
+import com.airwallex.finguard.repository.AccountRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.security.KeyPair;
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.UUID;
 
 /**
  * Servicio de verificación de autorización en tiempo de ejecución.
  * 
- * Cableado a persistencia JPA y firma criptográfica (Fase 1).
+ * Cableado a persistencia JPA, firma criptográfica y revalidación autoritativa.
  * 
- * Verifica si una autorización sigue siendo válida en el instante exacto
- * en que se intenta ejecutar la acción.
+ * Protección TOCTOU: usa bloqueo pesimista (SELECT ... FOR UPDATE) sobre
+ * AuthorizationEntity y Account para serializar el consumo.
  * 
  * Invariante: Authorized at T0 == Still Authorized at T1 (validez temporal).
  */
@@ -23,15 +24,18 @@ public class AuthorizationService {
     private final AuthorizationRepository authorizationRepository;
     private final AuthorizationProofRepository proofRepository;
     private final ProofCryptoService cryptoService;
+    private final AccountRepository accountRepository;
     private final String keyId;
 
     public AuthorizationService(AuthorizationRepository authorizationRepository,
                                 AuthorizationProofRepository proofRepository,
                                 ProofCryptoService cryptoService,
+                                AccountRepository accountRepository,
                                 String keyId) {
         this.authorizationRepository = authorizationRepository;
         this.proofRepository = proofRepository;
         this.cryptoService = cryptoService;
+        this.accountRepository = accountRepository;
         this.keyId = keyId;
     }
 
@@ -63,7 +67,7 @@ public class AuthorizationService {
      */
     @Transactional
     public void revokeAuthorization(String authorizationId, String reason) {
-        AuthorizationEntity entity = authorizationRepository.findById(UUID.fromString(authorizationId))
+        AuthorizationEntity entity = authorizationRepository.findByIdWithLock(UUID.fromString(authorizationId))
             .orElseThrow(() -> new IllegalArgumentException("Authorization not found: " + authorizationId));
 
         if (entity.getState() == AuthorizationState.CONSUMED) {
@@ -77,18 +81,18 @@ public class AuthorizationService {
     /**
      * Verifica si la autorización sigue vigente en el instante de ejecución.
      * 
-     * Comprueba:
-     * 1. Que la autorización existe
-     * 2. Que no ha sido revocada
-     * 3. Que no ha expirado
-     * 4. Que no ha sido consumida (uso único)
-     * 5. Que el actionHash de la acción a ejecutar coincide con el autorizado
+     * Invariantes en orden:
+     * 1. Referencial: actionHash autorizado == actionHash ejecutado
+     * 2. Temporal/lifecycle: no REVOKED, no EXPIRED, no CONSUMED
+     * 3. Autoritativo: saldo real de BD >= amount, cuenta ACTIVE
      * 
+     * Usa bloqueo pesimista (SELECT ... FOR UPDATE) para protección TOCTOU.
      * Persiste un AuthorizationProof firmado y encadenado en cada veredicto.
      */
     @Transactional
     public AuthorizationProof verify(String authorizationId, CanonicalAction actionToExecute) {
-        AuthorizationEntity auth = authorizationRepository.findById(UUID.fromString(authorizationId))
+        // 1. Bloqueo pesimista sobre la autorización
+        AuthorizationEntity auth = authorizationRepository.findByIdWithLock(UUID.fromString(authorizationId))
             .orElse(null);
 
         String policyVersion = "unknown";
@@ -101,47 +105,65 @@ public class AuthorizationService {
         } else {
             policyVersion = auth.getPolicyVersion();
 
-            // Verificar expiración
-            if (Instant.now().isAfter(auth.getExpiresAt())) {
+            // 2. Referencial: actionHash match
+            if (!auth.getActionHash().equals(actionToExecute.getActionHash())) {
+                decision = AuthorizationDecision.DENY;
+                reason = "Action hash mismatch: authorized=" + auth.getActionHash() +
+                         " but executing=" + actionToExecute.getActionHash();
+            }
+            // 3. Temporal: expiración
+            else if (Instant.now().isAfter(auth.getExpiresAt())) {
                 auth.setState(AuthorizationState.EXPIRED);
                 authorizationRepository.save(auth);
                 decision = AuthorizationDecision.DENY;
                 reason = "Authorization expired at " + auth.getExpiresAt();
             }
-            // Verificar revocación
+            // 4. Lifecycle: revocación
             else if (auth.getState() == AuthorizationState.REVOKED) {
                 decision = AuthorizationDecision.DENY;
                 reason = "Authorization revoked: " + auth.getRevokedReason();
             }
-            // Verificar consumo (uso único)
+            // 5. Lifecycle: consumo (uso único)
             else if (auth.getState() == AuthorizationState.CONSUMED) {
                 decision = AuthorizationDecision.DENY;
                 reason = "Authorization already consumed (single-use)";
             }
-            // Verificar hash referencial
-            else if (!auth.getActionHash().equals(actionToExecute.getActionHash())) {
-                decision = AuthorizationDecision.DENY;
-                reason = "Action hash mismatch: authorized=" + auth.getActionHash() +
-                         " but executing=" + actionToExecute.getActionHash();
-            }
-            // Todo válido → ALLOW y consumir
+            // 6. Autoritativo: revalidación contra estado real de BD
             else {
-                auth.setState(AuthorizationState.CONSUMED);
-                auth.setConsumedAt(Instant.now());
-                authorizationRepository.save(auth);
-                decision = AuthorizationDecision.ALLOW;
-                reason = "Authorization valid at execution time";
+                // Leer saldo real de la cuenta (no del llamante)
+                var accountOpt = accountRepository.findByAccountId(actionToExecute.getSourceAccountId());
+                if (accountOpt.isEmpty()) {
+                    decision = AuthorizationDecision.DENY;
+                    reason = "Account not found: " + actionToExecute.getSourceAccountId();
+                } else {
+                    var account = accountOpt.get();
+                    if (account.isFrozen()) {
+                        decision = AuthorizationDecision.DENY;
+                        reason = "Account frozen: " + actionToExecute.getSourceAccountId();
+                    } else if (account.getAvailableBalance().compareTo(actionToExecute.getAmount()) < 0) {
+                        decision = AuthorizationDecision.DENY;
+                        reason = "Insufficient balance: available=" + account.getAvailableBalance() +
+                                 " required=" + actionToExecute.getAmount();
+                    } else {
+                        // Todo válido → ALLOW y consumir
+                        auth.setState(AuthorizationState.CONSUMED);
+                        auth.setConsumedAt(Instant.now());
+                        authorizationRepository.save(auth);
+                        decision = AuthorizationDecision.ALLOW;
+                        reason = "Authorization valid at execution time";
+                    }
+                }
             }
         }
 
-        // Persistir proof firmado y encadenado
+        // 7. Persistir proof firmado y encadenado (serializado)
         String previousProofHash = proofRepository.findTopByOrderByCreatedAtDescIdDesc()
             .map(AuthorizationProofEntity::getProofHash)
             .orElse(ProofCryptoService.GENESIS_HASH);
 
         Instant evaluatedAt = Instant.now();
         UUID proofId = UUID.randomUUID();
-        UUID authUuid = auth != null ? auth.getAuthorizationId() : UUID.fromString(authorizationId);
+        UUID authUuid = (auth != null) ? auth.getId() : UUID.fromString(authorizationId);
 
         ProofCryptoService.SignedProofMaterial signed = cryptoService.sign(
             proofId,
@@ -170,7 +192,6 @@ public class AuthorizationService {
         );
         proofRepository.save(proofEntity);
 
-        // Construir el objeto de dominio para retornar
         return new AuthorizationProof(proofId.toString(), decision, reason,
                                      actionToExecute.getActionHash(), policyVersion, evaluatedAt);
     }
