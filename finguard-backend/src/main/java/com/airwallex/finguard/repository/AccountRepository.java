@@ -4,6 +4,7 @@ import com.airwallex.finguard.model.Account;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -18,13 +19,24 @@ public interface AccountRepository extends JpaRepository<Account, Long> {
     boolean existsByAccountId(String accountId);
     List<Account> findByFrozen(boolean frozen);
 
+    /**
+     * Debita (resta) un monto del saldo de una cuenta.
+     * Falla si el saldo resultante sería negativo.
+     */
     @Modifying
     @Transactional
-    @Query("UPDATE Account a SET a.currentBalance = a.currentBalance - :amount, a.availableBalance = a.availableBalance - :amount WHERE a.accountId = :accountId")
-    void updateBalance(String accountId, BigDecimal amount, boolean add);
+    @Query("UPDATE Account a SET a.currentBalance = a.currentBalance - :amount, " +
+           "a.availableBalance = a.availableBalance - :amount " +
+           "WHERE a.accountId = :accountId AND a.availableBalance >= :amount")
+    int debitBalance(@Param("accountId") String accountId, @Param("amount") BigDecimal amount);
 
+    /**
+     * Abona (suma) un monto al saldo de una cuenta.
+     */
     @Modifying
     @Transactional
-    @Query("UPDATE Account a SET a.availableBalance = a.availableBalance + :amount WHERE a.accountId = :accountId")
-    void addBalance(String accountId, BigDecimal amount);
+    @Query("UPDATE Account a SET a.currentBalance = a.currentBalance + :amount, " +
+           "a.availableBalance = a.availableBalance + :amount " +
+           "WHERE a.accountId = :accountId")
+    int creditBalance(@Param("accountId") String accountId, @Param("amount") BigDecimal amount);
 }
