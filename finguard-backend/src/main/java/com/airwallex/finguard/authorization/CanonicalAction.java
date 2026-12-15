@@ -26,8 +26,17 @@ public class CanonicalAction {
     private final String targetCurrency;
     private final String actionHash;
 
+    private final String tenantId;
+    private final String agentId;
+
     public CanonicalAction(String actionType, String sourceAccountId, String targetAccountId,
-                          BigDecimal amount, String currency, String targetCurrency) {
+                           BigDecimal amount, String currency, String targetCurrency) {
+        this(actionType, sourceAccountId, targetAccountId, amount, currency, targetCurrency, "", "");
+    }
+
+    public CanonicalAction(String actionType, String sourceAccountId, String targetAccountId,
+                           BigDecimal amount, String currency, String targetCurrency,
+                           String tenantId, String agentId) {
         this.actionId = UUID.randomUUID().toString();
         this.actionType = Objects.requireNonNull(actionType, "actionType cannot be null");
         this.sourceAccountId = sourceAccountId;
@@ -35,29 +44,40 @@ public class CanonicalAction {
         this.amount = Objects.requireNonNull(amount, "amount cannot be null");
         this.currency = Objects.requireNonNull(currency, "currency cannot be null");
         this.targetCurrency = targetCurrency;
+        this.tenantId = tenantId == null ? "" : tenantId;
+        this.agentId = agentId == null ? "" : agentId;
         this.actionHash = computeHash();
     }
 
     private String computeHash() {
-        String canonical = String.join("|",
-            actionType,
-            nullSafe(sourceAccountId),
-            nullSafe(targetAccountId),
-            amount.toPlainString(),
-            currency,
-            nullSafe(targetCurrency)
-        );
+        // Normalize amount to fixed scale (currency scale, typically 2 for fiat)
+        BigDecimal normalizedAmount = amount.setScale(2, java.math.RoundingMode.UNNECESSARY);
+        // Length-prefixed canonical serialization to prevent field injection via separator
+        StringBuilder sb = new StringBuilder();
+        appendField(sb, actionType);
+        appendField(sb, nullSafe(sourceAccountId));
+        appendField(sb, nullSafe(targetAccountId));
+        appendField(sb, normalizedAmount.toPlainString());
+        appendField(sb, currency);
+        appendField(sb, nullSafe(targetCurrency));
+        appendField(sb, tenantId);
+        appendField(sb, agentId);
+        String canonical = sb.toString();
         try {
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
             byte[] hashBytes = digest.digest(canonical.getBytes(StandardCharsets.UTF_8));
-            StringBuilder sb = new StringBuilder();
+            StringBuilder hex = new StringBuilder();
             for (byte b : hashBytes) {
-                sb.append(String.format("%02x", b));
+                hex.append(String.format("%02x", b));
             }
-            return sb.toString();
+            return hex.toString();
         } catch (NoSuchAlgorithmException e) {
             throw new RuntimeException("SHA-256 not available", e);
         }
+    }
+
+    private static void appendField(StringBuilder sb, String value) {
+        sb.append(value.length()).append(':').append(value);
     }
 
     private String nullSafe(String s) {
@@ -72,6 +92,8 @@ public class CanonicalAction {
     public String getCurrency() { return currency; }
     public String getTargetCurrency() { return targetCurrency; }
     public String getActionHash() { return actionHash; }
+    public String getTenantId() { return tenantId; }
+    public String getAgentId() { return agentId; }
 
     @Override
     public boolean equals(Object o) {
