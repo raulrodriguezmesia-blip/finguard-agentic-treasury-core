@@ -7,6 +7,7 @@ import org.springframework.context.annotation.Profile;
 
 import java.security.KeyPair;
 import java.security.PrivateKey;
+import java.security.PublicKey;
 import java.security.spec.PKCS8EncodedKeySpec;
 import java.util.Base64;
 
@@ -14,7 +15,7 @@ import java.util.Base64;
  * Configuración de criptografía para el servicio de autorización.
  * 
  * Producción: lee clave privada Ed25519 desde PEM/PKCS#8 (env: finguard.crypto.ed25519.private-key).
- * Test: genera par efímero.
+ * Test: genera par efímero y expone la clave pública para verificación.
  */
 @Configuration
 public class AuthorizationCryptoConfig {
@@ -24,7 +25,6 @@ public class AuthorizationCryptoConfig {
     public ProofCryptoService productionProofCryptoService(
             @Value("${finguard.crypto.ed25519.private-key}") String privateKeyPem,
             @Value("${finguard.crypto.ed25519.key-id}") String keyId) throws Exception {
-        // Parse PEM/PKCS#8
         String cleaned = privateKeyPem
             .replace("-----BEGIN PRIVATE KEY-----", "")
             .replace("-----END PRIVATE KEY-----", "")
@@ -38,9 +38,21 @@ public class AuthorizationCryptoConfig {
 
     @Bean
     @Profile("test")
+    public KeyPair testKeyPair() throws Exception {
+        return ProofCryptoService.generateEphemeralKeyPair();
+    }
+
+    @Bean
+    @Profile("test")
     public ProofCryptoService testProofCryptoService(
-            @Value("${finguard.authorization.key-id:finguard-ed25519-key-1}") String keyId) throws Exception {
-        KeyPair keyPair = ProofCryptoService.generateEphemeralKeyPair();
-        return new ProofCryptoService(keyPair.getPrivate(), keyId);
+            @Value("${finguard.authorization.key-id:finguard-ed25519-key-1}") String keyId,
+            KeyPair testKeyPair) throws Exception {
+        return new ProofCryptoService(testKeyPair.getPrivate(), keyId);
+    }
+
+    @Bean
+    @Profile("test")
+    public PublicKey testPublicKey(KeyPair testKeyPair) {
+        return testKeyPair.getPublic();
     }
 }

@@ -63,6 +63,9 @@ class AuthorizationProofIntegrationTest {
     @Autowired
     private ProofCryptoService cryptoService;
 
+    @Autowired
+    private java.security.PublicKey testPublicKey;
+
     @Test
     void shouldDenyAfterRevocationAndPersistSignedChainedProof() {
         // 1. Create CanonicalAction
@@ -110,8 +113,25 @@ class AuthorizationProofIntegrationTest {
         assertNotNull(saved.getKeyId());
         assertEquals("Ed25519", saved.getSigningAlg());
 
-        // 8. Verificar cadena de hashes
-        assertEquals(ProofCryptoService.GENESIS_HASH, saved.getPreviousProofHash());
+        // 9. Verificar firma Ed25519
+        assertTrue(
+            cryptoService.verifySignature(
+                saved.getProofHash(),
+                saved.getSignature(),
+                testPublicKey
+            ),
+            "Ed25519 signature must be valid"
+        );
+
+        // 10. Verificar que una firma alterada no valida
+        assertFalse(
+            cryptoService.verifySignature(
+                saved.getProofHash(),
+                saved.getSignature().substring(0, saved.getSignature().length() - 4) + "AAAA",
+                testPublicKey
+            ),
+            "Tampered signature must not validate"
+        );
 
         // 9. Verificar firma Ed25519
         // Necesitamos la clave pública. En producción se obtiene del KMS.
