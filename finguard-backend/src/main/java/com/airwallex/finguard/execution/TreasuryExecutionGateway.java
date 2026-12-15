@@ -4,6 +4,7 @@ import com.airwallex.finguard.authorization.AuthorizationDecision;
 import com.airwallex.finguard.authorization.AuthorizationProof;
 import com.airwallex.finguard.authorization.AuthorizationService;
 import com.airwallex.finguard.authorization.CanonicalAction;
+import com.airwallex.finguard.authorization.InvalidCanonicalActionException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -103,12 +104,22 @@ public class TreasuryExecutionGateway {
      */
     public ExecutionResult executeFxConversion(String authorizationId, String sourceAccountId,
                                               String targetCurrency, BigDecimal amount) {
-        CanonicalAction action = new CanonicalAction(
-            "CONVERT_FX", sourceAccountId, null, amount, null, targetCurrency
-        );
+        CanonicalAction action;
+        try {
+            action = new CanonicalAction(
+                "CONVERT_FX", sourceAccountId, null, amount, sourceAccountId == null ? null : "USD", targetCurrency
+            );
+        } catch (InvalidCanonicalActionException e) {
+            return new ExecutionResult(false, null, "DENY: " + e.getReasonCode() + " - " + e.getMessage());
+        }
 
         // Tramo A
-        AuthorizationProof proof = verifyAndPrepare(authorizationId, action);
+        AuthorizationProof proof;
+        try {
+            proof = verifyAndPrepare(authorizationId, action);
+        } catch (InvalidCanonicalActionException e) {
+            return new ExecutionResult(false, null, "DENY: " + e.getReasonCode() + " - " + e.getMessage());
+        }
 
         // Tramo B (fuera de transacción)
         ExecutionResult result = callProvider(authorizationId, amount, null, targetCurrency);

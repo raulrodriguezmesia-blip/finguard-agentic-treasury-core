@@ -41,8 +41,28 @@ public class CanonicalAction {
         this.actionType = Objects.requireNonNull(actionType, "actionType cannot be null");
         this.sourceAccountId = sourceAccountId;
         this.targetAccountId = targetAccountId;
-        this.amount = Objects.requireNonNull(amount, "amount cannot be null");
-        this.currency = Objects.requireNonNull(currency, "currency cannot be null");
+        if (amount == null) {
+            throw new InvalidCanonicalActionException("AMOUNT_NULL", "amount cannot be null");
+        }
+        if (amount.compareTo(BigDecimal.ZERO) <= 0) {
+            throw new InvalidCanonicalActionException("AMOUNT_INVALID", "amount must be positive");
+        }
+        if (currency == null || currency.isBlank()) {
+            throw new InvalidCanonicalActionException("CURRENCY_NULL", "currency cannot be null or blank");
+        }
+        java.util.Currency cur;
+        try {
+            cur = java.util.Currency.getInstance(currency);
+        } catch (IllegalArgumentException e) {
+            throw new InvalidCanonicalActionException("CURRENCY_UNKNOWN", "unknown currency: " + currency);
+        }
+        int scale = cur.getDefaultFractionDigits();
+        if (amount.scale() > scale) {
+            throw new InvalidCanonicalActionException("AMOUNT_SCALE_EXCEEDED",
+                    "amount has more decimal places than currency " + currency + " allows (" + scale + ")");
+        }
+        this.amount = amount.setScale(scale, java.math.RoundingMode.UNNECESSARY);
+        this.currency = currency;
         this.targetCurrency = targetCurrency;
         this.tenantId = tenantId == null ? "" : tenantId;
         this.agentId = agentId == null ? "" : agentId;
@@ -50,14 +70,12 @@ public class CanonicalAction {
     }
 
     private String computeHash() {
-        // Normalize amount to fixed scale (currency scale, typically 2 for fiat)
-        BigDecimal normalizedAmount = amount.setScale(2, java.math.RoundingMode.UNNECESSARY);
-        // Length-prefixed canonical serialization to prevent field injection via separator
+        // amount is already normalized to currency scale
         StringBuilder sb = new StringBuilder();
         appendField(sb, actionType);
         appendField(sb, nullSafe(sourceAccountId));
         appendField(sb, nullSafe(targetAccountId));
-        appendField(sb, normalizedAmount.toPlainString());
+        appendField(sb, amount.toPlainString());
         appendField(sb, currency);
         appendField(sb, nullSafe(targetCurrency));
         appendField(sb, tenantId);

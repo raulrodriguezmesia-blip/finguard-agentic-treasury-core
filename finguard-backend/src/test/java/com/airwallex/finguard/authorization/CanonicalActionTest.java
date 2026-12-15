@@ -34,16 +34,80 @@ class CanonicalActionTest {
     }
 
     @Test
-    void nullCurrencyThrowsClearException() {
-        assertThrows(NullPointerException.class, () ->
+    void nullCurrencyThrowsTyped() {
+        InvalidCanonicalActionException ex = assertThrows(InvalidCanonicalActionException.class, () ->
                 new CanonicalAction("CONVERT_FX", "src", "tgt",
                         new BigDecimal("100"), null, "EUR"));
+        assertEquals("CURRENCY_NULL", ex.getReasonCode());
     }
 
     @Test
-    void amountWithMoreThan2DecimalsThrows() {
-        assertThrows(ArithmeticException.class, () ->
+    void blankCurrencyThrowsTyped() {
+        InvalidCanonicalActionException ex = assertThrows(InvalidCanonicalActionException.class, () ->
+                new CanonicalAction("CONVERT_FX", "src", "tgt",
+                        new BigDecimal("100"), "  ", "EUR"));
+        assertEquals("CURRENCY_NULL", ex.getReasonCode());
+    }
+
+    @Test
+    void nullAmountThrowsTyped() {
+        InvalidCanonicalActionException ex = assertThrows(InvalidCanonicalActionException.class, () ->
+                new CanonicalAction("CONVERT_FX", "src", "tgt",
+                        null, "USD", "EUR"));
+        assertEquals("AMOUNT_NULL", ex.getReasonCode());
+    }
+
+    @Test
+    void zeroAmountThrowsTyped() {
+        InvalidCanonicalActionException ex = assertThrows(InvalidCanonicalActionException.class, () ->
+                new CanonicalAction("CONVERT_FX", "src", "tgt",
+                        BigDecimal.ZERO, "USD", "EUR"));
+        assertEquals("AMOUNT_INVALID", ex.getReasonCode());
+    }
+
+    @Test
+    void negativeAmountThrowsTyped() {
+        InvalidCanonicalActionException ex = assertThrows(InvalidCanonicalActionException.class, () ->
+                new CanonicalAction("CONVERT_FX", "src", "tgt",
+                        new BigDecimal("-1"), "USD", "EUR"));
+        assertEquals("AMOUNT_INVALID", ex.getReasonCode());
+    }
+
+    @Test
+    void unknownCurrencyThrowsTyped() {
+        InvalidCanonicalActionException ex = assertThrows(InvalidCanonicalActionException.class, () ->
+                new CanonicalAction("CONVERT_FX", "src", "tgt",
+                        new BigDecimal("100"), "ZZZ", "EUR"));
+        assertEquals("CURRENCY_UNKNOWN", ex.getReasonCode());
+    }
+
+    @Test
+    void excessDecimalsUsdThrowsTyped() {
+        InvalidCanonicalActionException ex = assertThrows(InvalidCanonicalActionException.class, () ->
                 new CanonicalAction("CONVERT_FX", "src", "tgt",
                         new BigDecimal("100.123"), "USD", "EUR"));
+        assertEquals("AMOUNT_SCALE_EXCEEDED", ex.getReasonCode());
+    }
+
+    @Test
+    void jpyZeroDecimalsValid() {
+        CanonicalAction a = new CanonicalAction("CONVERT_FX", "src", "tgt",
+                new BigDecimal("100"), "JPY", "EUR");
+        assertNotNull(a.getActionHash());
+    }
+
+    @Test
+    void jpyWithDecimalsThrowsTyped() {
+        InvalidCanonicalActionException ex = assertThrows(InvalidCanonicalActionException.class, () ->
+                new CanonicalAction("CONVERT_FX", "src", "tgt",
+                        new BigDecimal("100.5"), "JPY", "EUR"));
+        assertEquals("AMOUNT_SCALE_EXCEEDED", ex.getReasonCode());
+    }
+
+    @Test
+    void kwdThreeDecimalsValid() {
+        CanonicalAction a = new CanonicalAction("CONVERT_FX", "src", "tgt",
+                new BigDecimal("1.234"), "KWD", "EUR");
+        assertNotNull(a.getActionHash());
     }
 }
