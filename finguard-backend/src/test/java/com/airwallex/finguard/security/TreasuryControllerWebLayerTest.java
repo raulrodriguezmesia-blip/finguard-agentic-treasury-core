@@ -1,5 +1,10 @@
 package com.airwallex.finguard.security;
 
+import com.airwallex.finguard.authorization.AuthorizationService;
+import com.airwallex.finguard.execution.TreasuryExecutionGateway;
+import com.airwallex.finguard.service.AccountService;
+import com.airwallex.finguard.service.AirwallexAPIService;
+import com.airwallex.finguard.controller.TreasuryController;
 import com.airwallex.finguard.model.ValidationResult;
 import com.airwallex.finguard.service.TreasuryControllerService;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -8,7 +13,7 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
-import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
 import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.ActiveProfiles;
@@ -38,11 +43,11 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * - Casos Límite Financiero: =$50K, <$50K, >$50K ($50,000.01, $100K) → TX_LIMIT_CHECK
  * - Casos Solvencia FX: balance > amount, = amount, < amount → rechazo inmediato
  */
-@SpringBootTest
+@WebMvcTest(TreasuryController.class)
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
 @DisplayName("Security Integration Tests - TreasuryController /evaluate endpoint")
-class TreasuryControllerSecurityIntegrationTest {
+class TreasuryControllerWebLayerTest {
 
     @Autowired
     private MockMvc mockMvc;
@@ -52,6 +57,18 @@ class TreasuryControllerSecurityIntegrationTest {
 
     @MockBean
     private TreasuryControllerService treasuryControllerService;
+
+    @MockBean
+    private AccountService accountService;
+
+    @MockBean
+    private AirwallexAPIService airwallexAPIService;
+
+    @MockBean
+    private AuthorizationService authorizationService;
+
+    @MockBean
+    private TreasuryExecutionGateway treasuryExecutionGateway;
 
     // =========================================================================
     // CONSTANTES DE INVARIANTES DE NEGOCIO

@@ -369,7 +369,7 @@ public class TreasuryControllerService {
         }
 
         // Actualizar balances - usar accountId como String para el repositorio
-        accountRepository.updateBalance(sourceAccount.getAccountId(), amount, false);
+        accountRepository.debitBalance(sourceAccount.getAccountId(), amount);
 
         // Buscar o crear cuenta destino
         Optional<Account> targetAccountOpt = accountRepository.findAll().stream()
@@ -378,7 +378,7 @@ public class TreasuryControllerService {
 
         if (targetAccountOpt.isPresent()) {
             Account targetAccount = targetAccountOpt.get();
-            accountRepository.updateBalance(targetAccount.getAccountId(), convertedAmount, true);
+            accountRepository.creditBalance(targetAccount.getAccountId(), convertedAmount);
         } else {
             // Crear cuenta destino automáticamente (para demo)
             Account newAccount = new Account(

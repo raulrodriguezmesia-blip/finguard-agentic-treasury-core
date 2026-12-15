@@ -4,11 +4,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.test.context.DynamicPropertyRegistry;
-import org.springframework.test.context.DynamicPropertySource;
-import org.testcontainers.containers.PostgreSQLContainer;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
+import org.springframework.test.context.ActiveProfiles;
 
 import java.math.BigDecimal;
 import java.security.KeyPair;
@@ -21,35 +17,20 @@ import java.util.UUID;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * Prueba de integración con Testcontainers (PostgreSQL real).
+ * Prueba de integraciÃ³n con Testcontainers (PostgreSQL real).
  * 
  * Demuestra el flujo completo:
- * Create Action → Authorize → Queue → Revoke → Attempt Execution → DENY →
- * Proof persistido → Firma verificable.
+ * Create Action â†’ Authorize â†’ Queue â†’ Revoke â†’ Attempt Execution â†’ DENY â†’
+ * Proof persistido â†’ Firma verificable.
  * 
- * También verifica:
- * - Cadena de hashes (previousProofHash → proofHash)
+ * TambiÃ©n verifica:
+ * - Cadena de hashes (previousProofHash â†’ proofHash)
  * - Firma Ed25519 verificable por auditor externo
- * - Detección de manipulación
+ * - DetecciÃ³n de manipulaciÃ³n
  */
 @SpringBootTest
-@Testcontainers
-class AuthorizationProofIntegrationTest {
-
-    @Container
-    static final PostgreSQLContainer<?> POSTGRES =
-        new PostgreSQLContainer<>("postgres:16-alpine")
-            .withDatabaseName("finguard_test")
-            .withUsername("finguard")
-            .withPassword("finguard");
-
-    @DynamicPropertySource
-    static void configureDatasource(DynamicPropertyRegistry registry) {
-        registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);
-        registry.add("spring.datasource.username", POSTGRES::getUsername);
-        registry.add("spring.datasource.password", POSTGRES::getPassword);
-        registry.add("spring.jpa.hibernate.ddl-auto", () -> "create-drop");
-    }
+@ActiveProfiles("test")
+class AuthorizationProofIntegrationTest extends AbstractPostgresIntegrationTest {
 
     @Autowired
     private AuthorizationService authorizationService;
@@ -81,13 +62,13 @@ class AuthorizationProofIntegrationTest {
         assertNotNull(auth);
         assertEquals(AuthorizationState.AUTHORIZED, auth.getState());
 
-        // 3. Queue (simulado — la acción queda en espera)
+        // 3. Queue (simulado â€” la acciÃ³n queda en espera)
         // (no hay cola real; el estado AUTHORIZED representa "en cola")
 
         // 4. Revoke before execution
         authorizationService.revokeAuthorization(auth.getAuthorizationId(), "Approval revoked by risk team");
 
-        // 5. Attempt Execution → debe ser DENY
+        // 5. Attempt Execution â†’ debe ser DENY
         AuthorizationProof proof = authorizationService.verify(auth.getAuthorizationId(), action);
 
         // 6. Assert DENY
@@ -97,7 +78,7 @@ class AuthorizationProofIntegrationTest {
         assertEquals("v1.0.0", proof.getPolicyVersion());
         assertNotNull(proof.getTimestamp());
 
-        // 7. Verificar que la prueba está persistida en BD
+        // 7. Verificar que la prueba estÃ¡ persistida en BD
         List<AuthorizationProofEntity> persisted =
             proofRepository.findByAuthorizationIdOrderByCreatedAtAscIdAsc(
                 UUID.fromString(auth.getAuthorizationId())
@@ -134,16 +115,16 @@ class AuthorizationProofIntegrationTest {
         );
 
         // 9. Verificar firma Ed25519
-        // Necesitamos la clave pública. En producción se obtiene del KMS.
-        // Para el test, generamos un par y usamos la pública correspondiente.
-        // Nota: el cryptoService usa una clave efímera generada en @Bean.
-        // En un test real, inyectaríamos la misma clave.
-        // Aquí verificamos que el proofHash se puede recalcular.
+        // Necesitamos la clave pÃºblica. En producciÃ³n se obtiene del KMS.
+        // Para el test, generamos un par y usamos la pÃºblica correspondiente.
+        // Nota: el cryptoService usa una clave efÃ­mera generada en @Bean.
+        // En un test real, inyectarÃ­amos la misma clave.
+        // AquÃ­ verificamos que el proofHash se puede recalcular.
         String recomputedCanonical = saved.canonicalPayload();
         String recomputedHash = cryptoService.computeProofHash(recomputedCanonical);
         assertEquals(saved.getProofHash(), recomputedHash);
 
-        // 10. Verificar que la autorización fue revocada en BD
+        // 10. Verificar que la autorizaciÃ³n fue revocada en BD
         AuthorizationEntity authEntity = authorizationRepository.findById(
             UUID.fromString(auth.getAuthorizationId())
         ).orElseThrow();
@@ -162,18 +143,18 @@ class AuthorizationProofIntegrationTest {
             action, "v1.0.0", Instant.now().plus(24, ChronoUnit.HOURS)
         );
 
-        // Primera ejecución → ALLOW
+        // Primera ejecuciÃ³n â†’ ALLOW
         AuthorizationProof proof = authorizationService.verify(auth.getAuthorizationId(), action);
         assertEquals(AuthorizationDecision.ALLOW, proof.getDecision());
 
-        // Verificar que la autorización fue consumida
+        // Verificar que la autorizaciÃ³n fue consumida
         AuthorizationEntity authEntity = authorizationRepository.findById(
             UUID.fromString(auth.getAuthorizationId())
         ).orElseThrow();
         assertEquals(AuthorizationState.CONSUMED, authEntity.getState());
         assertNotNull(authEntity.getConsumedAt());
 
-        // Segunda ejecución → DENY (uso único)
+        // Segunda ejecuciÃ³n â†’ DENY (uso Ãºnico)
         AuthorizationProof second = authorizationService.verify(auth.getAuthorizationId(), action);
         assertEquals(AuthorizationDecision.DENY, second.getDecision());
         assertTrue(second.getReason().contains("already consumed"));
@@ -190,7 +171,7 @@ class AuthorizationProofIntegrationTest {
             originalAction, "v1.0.0", Instant.now().plus(24, ChronoUnit.HOURS)
         );
 
-        // Acción distinta (monto diferente) → hash diferente
+        // AcciÃ³n distinta (monto diferente) â†’ hash diferente
         CanonicalAction tamperedAction = new CanonicalAction(
             "CONVERT_FX", "ACC_USD_001", "ACC_EUR_002",
             new BigDecimal("50000.00"), "USD", "EUR"
@@ -208,7 +189,7 @@ class AuthorizationProofIntegrationTest {
             new BigDecimal("10000.00"), "USD", "EUR"
         );
 
-        // Expiración en el pasado
+        // ExpiraciÃ³n en el pasado
         Authorization auth = authorizationService.createAuthorization(
             action, "v1.0.0", Instant.now().minus(1, ChronoUnit.HOURS)
         );
@@ -241,7 +222,7 @@ class AuthorizationProofIntegrationTest {
         authorizationService.revokeAuthorization(auth1.getAuthorizationId(), "test");
         authorizationService.revokeAuthorization(auth2.getAuthorizationId(), "test");
 
-        // Verificar ambas → dos proofs
+        // Verificar ambas â†’ dos proofs
         authorizationService.verify(auth1.getAuthorizationId(), action1);
         authorizationService.verify(auth2.getAuthorizationId(), action2);
 

@@ -27,10 +27,6 @@ jobs:
   integration-tests:
     name: Integration Tests (Testcontainers)
     runs-on: ubuntu-latest
-    services:
-      docker:
-        image: docker:dind
-        options: --privileged
     steps:
       - uses: actions/checkout@v4
 
@@ -44,6 +40,13 @@ jobs:
       - name: Run integration tests
         run: mvn -B verify -Dtest="*IntegrationTest,*ConcurrencyTest"
         working-directory: finguard-backend
+
+      - name: Upload Surefire reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: surefire-reports
+          path: finguard-backend/target/surefire-reports/
 
   security-scan:
     name: Security Scan (Trivy)
@@ -83,4 +86,4 @@ jobs:
         run: black --check eros-mcp-agent/
 
       - name: Run pytest
-        run: pytest eros-mcp-agent/ -v || true
+        run: pytest eros-mcp-agent/ -v

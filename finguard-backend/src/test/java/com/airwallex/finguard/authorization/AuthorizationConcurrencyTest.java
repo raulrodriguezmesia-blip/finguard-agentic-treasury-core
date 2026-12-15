@@ -3,11 +3,7 @@ package com.airwallex.finguard.authorization;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.test.context.DynamicPropertyRegistry;
-import org.springframework.test.context.DynamicPropertySource;
-import org.testcontainers.containers.PostgreSQLContainer;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
+import org.springframework.test.context.ActiveProfiles;
 
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -32,23 +28,8 @@ import static org.junit.jupiter.api.Assertions.*;
  * - 50 proofs persistidos, firmados, encadenados
  */
 @SpringBootTest
-@Testcontainers
-class AuthorizationConcurrencyTest {
-
-    @Container
-    static final PostgreSQLContainer<?> POSTGRES =
-        new PostgreSQLContainer<>("postgres:16-alpine")
-            .withDatabaseName("finguard_concurrency_test")
-            .withUsername("finguard")
-            .withPassword("finguard");
-
-    @DynamicPropertySource
-    static void configureDatasource(DynamicPropertyRegistry registry) {
-        registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);
-        registry.add("spring.datasource.username", POSTGRES::getUsername);
-        registry.add("spring.datasource.password", POSTGRES::getPassword);
-        registry.add("spring.jpa.hibernate.ddl-auto", () -> "create-drop");
-    }
+@ActiveProfiles("test")
+class AuthorizationConcurrencyTest extends AbstractPostgresIntegrationTest {
 
     @Autowired
     private AuthorizationService authorizationService;

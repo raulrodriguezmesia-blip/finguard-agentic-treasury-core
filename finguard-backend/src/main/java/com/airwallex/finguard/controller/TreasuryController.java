@@ -92,15 +92,21 @@ public class TreasuryController {
             @RequestParam String authorizationId,
             @RequestHeader(value = "X-Request-ID", required = false) String requestId) {
 
-        // Verificar autorización ANTES de ejecutar
-        TreasuryExecutionGateway.ExecutionResult result = executionGateway.executeFxConversion(
-            authorizationId, sourceAccountId, targetCurrency, amount
-        );
+        // Verificar autorización ANTES de ejecutar (lanza ResponseStatusException si DENY)
+        TreasuryExecutionGateway.ExecutionResult result;
+        try {
+            result = executionGateway.executeFxConversion(
+                authorizationId, sourceAccountId, targetCurrency, amount
+            );
+        } catch (ResponseStatusException e) {
+            return ResponseEntity.status(e.getStatusCode()).body(Map.of(
+                "error", e.getReason()
+            ));
+        }
 
         if (!result.success()) {
-            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of(
-                "error", "Authorization denied",
-                "proofId", result.proofId()
+            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(Map.of(
+                "error", result.errorMessage()
             ));
         }
 

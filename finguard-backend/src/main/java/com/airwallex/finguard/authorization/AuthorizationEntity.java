@@ -2,26 +2,21 @@ package com.airwallex.finguard.authorization;
 
 import jakarta.persistence.*;
 import java.time.Instant;
+import java.util.Objects;
+import java.util.UUID;
 
-/**
- * Entidad JPA para persistencia de autorizaciones.
- * 
- * Tabla: authorizations
- * Append-only en el sentido de que el estado cambia pero el registro se conserva.
- * Para auditoría completa, cada cambio de estado debería generar un evento.
- */
 @Entity
 @Table(name = "authorizations")
 public class AuthorizationEntity {
 
     @Id
-    @Column(name = "authorization_id", length = 36, nullable = false)
-    private String authorizationId;
+    @Column(name = "id", nullable = false, updatable = false)
+    private UUID id;
 
     @Column(name = "action_hash", length = 64, nullable = false)
     private String actionHash;
 
-    @Column(name = "policy_version", length = 50, nullable = false)
+    @Column(name = "policy_version", length = 64, nullable = false)
     private String policyVersion;
 
     @Column(name = "state", length = 20, nullable = false)
@@ -42,19 +37,18 @@ public class AuthorizationEntity {
 
     protected AuthorizationEntity() {}
 
-    public AuthorizationEntity(String authorizationId, String actionHash,
-                              String policyVersion, AuthorizationState state,
-                              Instant createdAt, Instant expiresAt) {
-        this.authorizationId = authorizationId;
-        this.actionHash = actionHash;
-        this.policyVersion = policyVersion;
-        this.state = state;
-        this.createdAt = createdAt;
-        this.expiresAt = expiresAt;
+    public AuthorizationEntity(UUID id, String actionHash, String policyVersion,
+                              AuthorizationState state, Instant createdAt, Instant expiresAt) {
+        this.id = Objects.requireNonNull(id, "id must not be null");
+        this.actionHash = Objects.requireNonNull(actionHash, "actionHash must not be null");
+        this.policyVersion = Objects.requireNonNull(policyVersion, "policyVersion must not be null");
+        this.state = Objects.requireNonNull(state, "state must not be null");
+        this.createdAt = Objects.requireNonNull(createdAt, "createdAt must not be null");
+        this.expiresAt = Objects.requireNonNull(expiresAt, "expiresAt must not be null");
     }
 
-    // Getters
-    public String getAuthorizationId() { return authorizationId; }
+    public UUID getId() { return id; }
+    public String getAuthorizationId() { return id.toString(); }
     public String getActionHash() { return actionHash; }
     public String getPolicyVersion() { return policyVersion; }
     public AuthorizationState getState() { return state; }
@@ -63,7 +57,6 @@ public class AuthorizationEntity {
     public String getRevokedReason() { return revokedReason; }
     public Instant getConsumedAt() { return consumedAt; }
 
-    // State transitions (mutables solo para JPA, la lógica vive en Authorization)
     public void setState(AuthorizationState state) { this.state = state; }
     public void setRevokedReason(String reason) { this.revokedReason = reason; }
     public void setConsumedAt(Instant consumedAt) { this.consumedAt = consumedAt; }

@@ -4,11 +4,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.test.context.DynamicPropertyRegistry;
-import org.springframework.test.context.DynamicPropertySource;
-import org.testcontainers.containers.PostgreSQLContainer;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
+import org.springframework.test.context.ActiveProfiles;
 
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -17,34 +13,19 @@ import java.time.temporal.ChronoUnit;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * Experimento de validez de autorización en tiempo de ejecución.
+ * Experimento de validez de autorizaciÃ³n en tiempo de ejecuciÃ³n.
  * Cableado a persistencia real (Fase 1).
  */
 @SpringBootTest
-@Testcontainers
+@ActiveProfiles("test")
 @DisplayName("Authorization Validity at Execution Time — Experiment")
-class AuthorizationValidityExperimentTest {
-
-    @Container
-    static final PostgreSQLContainer<?> POSTGRES =
-        new PostgreSQLContainer<>("postgres:16-alpine")
-            .withDatabaseName("finguard_test")
-            .withUsername("finguard")
-            .withPassword("finguard");
-
-    @DynamicPropertySource
-    static void configureDatasource(DynamicPropertyRegistry registry) {
-        registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);
-        registry.add("spring.datasource.username", POSTGRES::getUsername);
-        registry.add("spring.datasource.password", POSTGRES::getPassword);
-        registry.add("spring.jpa.hibernate.ddl-auto", () -> "create-drop");
-    }
+class AuthorizationValidityExperimentTest extends AbstractPostgresIntegrationTest {
 
     @Autowired
     private AuthorizationService authorizationService;
 
     @Test
-    @DisplayName("DENY: autorización revocada antes de ejecutar → DENY + proof persistido")
+    @DisplayName("DENY: autorizaciÃ³n revocada antes de ejecutar â†’ DENY + proof persistido")
     void revokedAuthorizationBeforeExecutionShouldDeny() {
         CanonicalAction action = new CanonicalAction(
             "CONVERT_FX", "ACC_USD_001", "ACC_EUR_002",
@@ -68,7 +49,7 @@ class AuthorizationValidityExperimentTest {
     }
 
     @Test
-    @DisplayName("ALLOW: autorización vigente → ALLOW + consumida")
+    @DisplayName("ALLOW: autorizaciÃ³n vigente â†’ ALLOW + consumida")
     void validAuthorizationAtExecutionShouldAllow() {
         CanonicalAction action = new CanonicalAction(
             "CONVERT_FX", "ACC_USD_001", "ACC_EUR_002",
@@ -86,7 +67,7 @@ class AuthorizationValidityExperimentTest {
     }
 
     @Test
-    @DisplayName("DENY: action hash mismatch → DENY (referencial)")
+    @DisplayName("DENY: action hash mismatch â†’ DENY (referencial)")
     void actionHashMismatchShouldDeny() {
         CanonicalAction originalAction = new CanonicalAction(
             "CONVERT_FX", "ACC_USD_001", "ACC_EUR_002",
@@ -109,7 +90,7 @@ class AuthorizationValidityExperimentTest {
     }
 
     @Test
-    @DisplayName("DENY: autorización expirada → DENY")
+    @DisplayName("DENY: autorizaciÃ³n expirada â†’ DENY")
     void expiredAuthorizationShouldDeny() {
         CanonicalAction action = new CanonicalAction(
             "CONVERT_FX", "ACC_USD_001", "ACC_EUR_002",
@@ -127,7 +108,7 @@ class AuthorizationValidityExperimentTest {
     }
 
     @Test
-    @DisplayName("DENY: autorización ya consumida (uso único) → DENY")
+    @DisplayName("DENY: autorizaciÃ³n ya consumida (uso Ãºnico) â†’ DENY")
     void consumedAuthorizationShouldDenyOnSecondUse() {
         CanonicalAction action = new CanonicalAction(
             "CONVERT_FX", "ACC_USD_001", "ACC_EUR_002",

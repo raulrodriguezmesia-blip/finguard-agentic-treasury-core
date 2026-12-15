@@ -1,6 +1,7 @@
 package com.airwallex.finguard.authorization;
 
 import com.airwallex.finguard.repository.AccountRepository;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -31,7 +32,7 @@ public class AuthorizationService {
                                 AuthorizationProofRepository proofRepository,
                                 ProofCryptoService cryptoService,
                                 AccountRepository accountRepository,
-                                String keyId) {
+                                @Value("${finguard.authorization.key-id:finguard-ed25519-key-1}") String keyId) {
         this.authorizationRepository = authorizationRepository;
         this.proofRepository = proofRepository;
         this.cryptoService = cryptoService;
