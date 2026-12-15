@@ -32,7 +32,7 @@ public class AuthorizationService {
                                 AuthorizationProofRepository proofRepository,
                                 ProofCryptoService cryptoService,
                                 AccountRepository accountRepository,
-                                @Value("${finguard.authorization.key-id:finguard-ed25519-key-1}") String keyId) {
+                                @Value("${finguard.crypto.ed25519.key-id:finguard-ed25519-key-1}") String keyId) {
         this.authorizationRepository = authorizationRepository;
         this.proofRepository = proofRepository;
         this.cryptoService = cryptoService;

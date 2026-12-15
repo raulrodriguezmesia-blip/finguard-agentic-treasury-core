@@ -105,8 +105,11 @@ public class TreasuryController {
         }
 
         if (!result.success()) {
-            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(Map.of(
-                "error", result.errorMessage()
+            HttpStatus status = result.outcome() == TreasuryExecutionGateway.ExecutionOutcome.DENIED
+                ? HttpStatus.FORBIDDEN : HttpStatus.INTERNAL_SERVER_ERROR;
+            return ResponseEntity.status(status).body(Map.of(
+                "error", result.errorMessage(),
+                "outcome", result.outcome().name()
             ));
         }
 

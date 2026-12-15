@@ -39,6 +39,9 @@ public class CanonicalAction {
                            String tenantId, String agentId) {
         this.actionId = UUID.randomUUID().toString();
         this.actionType = Objects.requireNonNull(actionType, "actionType cannot be null");
+        if (sourceAccountId == null || sourceAccountId.isBlank()) {
+            throw new InvalidCanonicalActionException("ACCOUNT_NULL", "sourceAccountId cannot be null or blank");
+        }
         this.sourceAccountId = sourceAccountId;
         this.targetAccountId = targetAccountId;
         if (amount == null) {
@@ -46,6 +49,13 @@ public class CanonicalAction {
         }
         if (amount.compareTo(BigDecimal.ZERO) <= 0) {
             throw new InvalidCanonicalActionException("AMOUNT_INVALID", "amount must be positive");
+        }
+        // Cota de cordura contra desbordamiento (NO es una regla de política de negocio;
+        // el límite real se aplica en la política por moneda en F1/F2).
+        BigDecimal sanityCap = new BigDecimal("1000000000000.00");
+        if (amount.compareTo(sanityCap) > 0) {
+            throw new InvalidCanonicalActionException("AMOUNT_EXCEEDS_SANITY_CAP",
+                    "amount exceeds sanity cap: " + sanityCap);
         }
         if (currency == null || currency.isBlank()) {
             throw new InvalidCanonicalActionException("CURRENCY_NULL", "currency cannot be null or blank");
@@ -63,6 +73,19 @@ public class CanonicalAction {
         }
         this.amount = amount.setScale(scale, java.math.RoundingMode.UNNECESSARY);
         this.currency = currency;
+        if (targetCurrency == null || targetCurrency.isBlank()) {
+            throw new InvalidCanonicalActionException("TARGET_CURRENCY_NULL", "targetCurrency cannot be null or blank");
+        }
+        java.util.Currency targetCur;
+        try {
+            targetCur = java.util.Currency.getInstance(targetCurrency);
+        } catch (IllegalArgumentException e) {
+            throw new InvalidCanonicalActionException("TARGET_CURRENCY_UNKNOWN", "unknown target currency: " + targetCurrency);
+        }
+        if (currency.equals(targetCurrency)) {
+            throw new InvalidCanonicalActionException("SAME_CURRENCY",
+                    "source and target currency must differ: " + currency);
+        }
         this.targetCurrency = targetCurrency;
         this.tenantId = tenantId == null ? "" : tenantId;
         this.agentId = agentId == null ? "" : agentId;

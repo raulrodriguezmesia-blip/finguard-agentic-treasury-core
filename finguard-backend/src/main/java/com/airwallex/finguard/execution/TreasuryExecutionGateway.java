@@ -5,12 +5,15 @@ import com.airwallex.finguard.authorization.AuthorizationProof;
 import com.airwallex.finguard.authorization.AuthorizationService;
 import com.airwallex.finguard.authorization.CanonicalAction;
 import com.airwallex.finguard.authorization.InvalidCanonicalActionException;
+import com.airwallex.finguard.model.Account;
+import com.airwallex.finguard.repository.AccountRepository;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
+import java.util.Currency;
 import java.util.UUID;
 
 /**
@@ -27,11 +30,14 @@ public class TreasuryExecutionGateway {
 
     private final AuthorizationService authorizationService;
     private final ExecutionStateRepository executionStateRepository;
+    private final AccountRepository accountRepository;
 
     public TreasuryExecutionGateway(AuthorizationService authorizationService,
-                                   ExecutionStateRepository executionStateRepository) {
+                                    ExecutionStateRepository executionStateRepository,
+                                    AccountRepository accountRepository) {
         this.authorizationService = authorizationService;
         this.executionStateRepository = executionStateRepository;
+        this.accountRepository = accountRepository;
     }
 
     /**
@@ -73,9 +79,9 @@ public class TreasuryExecutionGateway {
         // Timeout o respuesta ambigua → UNKNOWN en Tramo C
         try {
             // Simular llamada exitosa
-            return new ExecutionResult(true, "provider-ref-" + authorizationId, null);
+            return new ExecutionResult(true, "provider-ref-" + authorizationId, null, ExecutionOutcome.CONFIRMED);
         } catch (Exception e) {
-            return new ExecutionResult(false, null, e.getMessage());
+            return new ExecutionResult(false, null, e.getMessage(), ExecutionOutcome.REJECTED);
         }
     }
 
@@ -91,7 +97,7 @@ public class TreasuryExecutionGateway {
 
         if (result.success()) {
             state.confirm(result.providerReference());
-        } else if (result.errorMessage() != null && result.errorMessage().contains("timeout")) {
+        } else if (result.outcome() == ExecutionOutcome.AMBIGUOUS) {
             state.markUnknown(result.errorMessage());
         } else {
             state.fail(result.errorMessage());
@@ -104,13 +110,50 @@ public class TreasuryExecutionGateway {
      */
     public ExecutionResult executeFxConversion(String authorizationId, String sourceAccountId,
                                               String targetCurrency, BigDecimal amount) {
+        // Fail-fast: validate amount y targetCurrency ANTES de tocar el repositorio de cuentas,
+        // para que entradas inválidas nunca generen interacciones con accountRepository.
+        if (amount == null) {
+            return new ExecutionResult(false, null, "amount cannot be null", ExecutionOutcome.DENIED);
+        }
+        if (amount.compareTo(BigDecimal.ZERO) <= 0) {
+            return new ExecutionResult(false, null, "amount must be positive", ExecutionOutcome.DENIED);
+        }
+        // Sanity cap (NO es una regla de negocio; es una cota de cordura contra desbordamiento).
+        BigDecimal sanityCap = new BigDecimal("1000000000000.00");
+        if (amount.compareTo(sanityCap) > 0) {
+            return new ExecutionResult(false, null, "amount exceeds sanity cap: " + sanityCap,
+                ExecutionOutcome.DENIED);
+        }
+        if (targetCurrency == null || targetCurrency.isBlank()) {
+            return new ExecutionResult(false, null, "targetCurrency cannot be null or blank",
+                ExecutionOutcome.DENIED);
+        }
+        Currency targetCur;
+        try {
+            targetCur = Currency.getInstance(targetCurrency);
+        } catch (IllegalArgumentException e) {
+            return new ExecutionResult(false, null, "unknown target currency: " + targetCurrency,
+                ExecutionOutcome.DENIED);
+        }
+
+        // I4: la moneda de origen se lee del servidor, no se asume
+        String sourceCurrency;
+        try {
+            Account account = accountRepository.findByAccountId(sourceAccountId)
+                .orElseThrow(() -> new InvalidCanonicalActionException("ACCOUNT_NOT_FOUND",
+                    "Cuenta no encontrada: " + sourceAccountId));
+            sourceCurrency = account.getCurrency();
+        } catch (InvalidCanonicalActionException e) {
+            return new ExecutionResult(false, null, e.getMessage(), ExecutionOutcome.DENIED);
+        }
+
         CanonicalAction action;
         try {
             action = new CanonicalAction(
-                "CONVERT_FX", sourceAccountId, null, amount, sourceAccountId == null ? null : "USD", targetCurrency
+                "CONVERT_FX", sourceAccountId, null, amount, sourceCurrency, targetCurrency
             );
         } catch (InvalidCanonicalActionException e) {
-            return new ExecutionResult(false, null, "DENY: " + e.getReasonCode() + " - " + e.getMessage());
+            return new ExecutionResult(false, null, e.getMessage(), ExecutionOutcome.DENIED);
         }
 
         // Tramo A
@@ -118,11 +161,11 @@ public class TreasuryExecutionGateway {
         try {
             proof = verifyAndPrepare(authorizationId, action);
         } catch (InvalidCanonicalActionException e) {
-            return new ExecutionResult(false, null, "DENY: " + e.getReasonCode() + " - " + e.getMessage());
+            return new ExecutionResult(false, null, e.getMessage(), ExecutionOutcome.DENIED);
         }
 
         // Tramo B (fuera de transacción)
-        ExecutionResult result = callProvider(authorizationId, amount, null, targetCurrency);
+        ExecutionResult result = callProvider(authorizationId, amount, sourceCurrency, targetCurrency);
 
         // Tramo C
         closeExecution(authorizationId, result);
@@ -130,5 +173,11 @@ public class TreasuryExecutionGateway {
         return result;
     }
 
-    public record ExecutionResult(boolean success, String providerReference, String errorMessage) {}
+    public enum ExecutionOutcome { DENIED, CONFIRMED, REJECTED, AMBIGUOUS }
+
+    public record ExecutionResult(boolean success, String providerReference, String errorMessage, ExecutionOutcome outcome) {
+        public ExecutionResult(boolean success, String providerReference, String errorMessage) {
+            this(success, providerReference, errorMessage, null);
+        }
+    }
 }

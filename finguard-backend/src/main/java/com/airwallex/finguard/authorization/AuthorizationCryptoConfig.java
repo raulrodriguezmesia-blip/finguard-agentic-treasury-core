@@ -16,6 +16,9 @@ import java.util.Base64;
  * 
  * Producción: lee clave privada Ed25519 desde PEM/PKCS#8 (env: finguard.crypto.ed25519.private-key).
  * Test: genera par efímero y expone la clave pública para verificación.
+ * 
+ * El bean de producción valida que private-key y key-id estén presentes;
+ * si faltan, lanza IllegalStateException con el nombre de la propiedad.
  */
 @Configuration
 public class AuthorizationCryptoConfig {
@@ -23,8 +26,20 @@ public class AuthorizationCryptoConfig {
     @Bean
     @Profile("!test")
     public ProofCryptoService productionProofCryptoService(
-            @Value("${finguard.crypto.ed25519.private-key}") String privateKeyPem,
-            @Value("${finguard.crypto.ed25519.key-id}") String keyId) throws Exception {
+            @Value("${finguard.crypto.ed25519.private-key:}") String privateKeyPem,
+            @Value("${finguard.crypto.ed25519.key-id:}") String keyId) throws Exception {
+        if (privateKeyPem == null || privateKeyPem.trim().isEmpty()) {
+            throw new IllegalStateException(
+                "Falta propiedad requerida: finguard.crypto.ed25519.private-key. " +
+                "Configúrela en entorno/secrets de producción (PEM/PKCS#8)."
+            );
+        }
+        if (keyId == null || keyId.trim().isEmpty()) {
+            throw new IllegalStateException(
+                "Falta propiedad requerida: finguard.crypto.ed25519.key-id. " +
+                "Defina un identificador de clave para firmas Ed25519."
+            );
+        }
         String cleaned = privateKeyPem
             .replace("-----BEGIN PRIVATE KEY-----", "")
             .replace("-----END PRIVATE KEY-----", "")
@@ -45,7 +60,7 @@ public class AuthorizationCryptoConfig {
     @Bean
     @Profile("test")
     public ProofCryptoService testProofCryptoService(
-            @Value("${finguard.authorization.key-id:finguard-ed25519-key-1}") String keyId,
+            @Value("${finguard.crypto.ed25519.key-id:finguard-ed25519-key-1}") String keyId,
             KeyPair testKeyPair) throws Exception {
         return new ProofCryptoService(testKeyPair.getPrivate(), keyId);
     }

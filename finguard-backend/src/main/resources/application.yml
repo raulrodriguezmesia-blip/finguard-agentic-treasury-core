@@ -27,12 +27,11 @@ airwallex:
 
 # Authorization Configuration
 finguard:
-  authorization:
-    key-id: ${FINGUARD_AUTH_KEY_ID:finguard-ed25519-key-1}
   crypto:
     ed25519:
-      # Private key in PEM/PKCS#8 format. MUST come from environment/secrets in production.
-      # Never commit a real key. Leave unset in test profile (ephemeral key is used).
+      # Private key in PEM/PKCS#8 format. REQUIRED in production (no default).
+      # In test profile, an ephemeral key is generated automatically.
+      key-id: ${FINGUARD_CRYPTO_KEY_ID:finguard-ed25519-key-1}
       private-key: ${FINGUARD_ED25519_PRIVATE_KEY:}
 
 # Application Properties
