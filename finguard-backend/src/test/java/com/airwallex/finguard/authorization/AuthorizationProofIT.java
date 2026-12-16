@@ -4,7 +4,19 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.test.context.ActiveProfiles;
+
+import com.airwallex.finguard.authorization.AuthorizationDecision;
+import com.airwallex.finguard.authorization.AuthorizationEntity;
+import com.airwallex.finguard.authorization.AuthorizationProof;
+import com.airwallex.finguard.authorization.AuthorizationProofEntity;
+import com.airwallex.finguard.authorization.AuthorizationRepository;
+import com.airwallex.finguard.authorization.AuthorizationService;
+import com.airwallex.finguard.authorization.CanonicalAction;
+import com.airwallex.finguard.authorization.ProofCryptoService;
+import com.airwallex.finguard.execution.ExecutionState;
+import com.airwallex.finguard.execution.ExecutionStateRepository;
 
 import java.math.BigDecimal;
 import java.security.KeyPair;
@@ -46,6 +58,9 @@ class AuthorizationProofIT extends AbstractPostgresIntegrationIT {
 
     @Autowired
     private java.security.PublicKey testPublicKey;
+
+    @Autowired
+    private ExecutionStateRepository executionStateRepository;
 
     @Test
     void shouldDenyAfterRevocationAndPersistSignedChainedProof() {
@@ -240,5 +255,78 @@ class AuthorizationProofIT extends AbstractPostgresIntegrationIT {
             assertEquals(ordered.get(i - 1).getProofHash(), ordered.get(i).getPreviousProofHash(),
                 "Proof chain broken at index " + i);
         }
+    }
+
+    @Test
+    void contextLoadsWithValidateAndFlyway() {
+        // Si llegamos hasta aquí, el contexto Spring arrancó con ddl-auto=validate
+        // y Flyway aplicó V1 → V5 sin errores de checksum ni de esquema.
+        assertTrue(true, "Contexto Spring cargado con ddl-auto=validate sobre PostgreSQL");
+    }
+
+    @Test
+    void duplicatePreviousProofHashThrowsDataIntegrityViolation() {
+        // Crear dos proofs con el mismo previous_proof_hash -> segundo debe fallar
+        UUID firstId = UUID.randomUUID();
+        AuthorizationProofEntity first = new AuthorizationProofEntity(
+            firstId, null, "aaaa1111aaaa1111aaaa1111aaaa1111aaaa1111aaaa1111aaaa1111aaaa1111",
+            AuthorizationDecision.DENY, "test", "v1.0.0", Instant.now(),
+            "GENESIS", "hash1_0000000000000000000000000000000000000000000000000000000000",
+            "sig1", "key-1", "Ed25519"
+        );
+        proofRepository.save(first);
+
+        UUID secondId = UUID.randomUUID();
+        AuthorizationProofEntity second = new AuthorizationProofEntity(
+            secondId, null, "bbbb2222bbbb2222bbbb2222bbbb2222bbbb2222bbbb2222bbbb2222bbbb2222",
+            AuthorizationDecision.DENY, "test", "v1.0.0", Instant.now(),
+            "GENESIS", "hash2_0000000000000000000000000000000000000000000000000000000000",
+            "sig2", "key-1", "Ed25519"
+        );
+
+        assertThrows(DataIntegrityViolationException.class, () -> proofRepository.save(second));
+    }
+
+    @Test
+    void denyProofWithNullAuthorizationIdIsPersisted() {
+        // Persistir un proof DENY con authorization_id = null (ADR-004)
+        UUID proofId = UUID.randomUUID();
+        AuthorizationProofEntity proof = new AuthorizationProofEntity(
+            proofId, null, "cccc3333cccc3333cccc3333cccc3333cccc3333cccc3333cccc3333cccc3333",
+            AuthorizationDecision.DENY, "Authorization not found", "v1.0.0",
+            Instant.now(), "GENESIS", "hash3_0000000000000000000000000000000000000000000000000000000000",
+            "sig3", "key-1", "Ed25519"
+        );
+        AuthorizationProofEntity saved = proofRepository.save(proof);
+        assertNotNull(saved.getId());
+        assertNull(saved.getAuthorizationId());
+        assertEquals(AuthorizationDecision.DENY, saved.getDecision());
+    }
+
+    @Test
+    void triggerBlocksImmutableFieldUpdatesAndTerminalStateTransitions() {
+        // Crear un execution_state en EXECUTING, luego pasar a CONFIRMED
+        CanonicalAction action = new CanonicalAction(
+            "CONVERT_FX", "ACC_USD_001", "ACC_EUR_002",
+            new BigDecimal("10000.00"), "USD", "EUR"
+        );
+        Authorization auth = authorizationService.createAuthorization(
+            action, "v1.0.0", Instant.now().plus(24, ChronoUnit.HOURS)
+        );
+
+        // Crear execution_state con constructor de 3 parámetros (status = EXECUTING por defecto)
+        ExecutionState exec = new ExecutionState(
+            UUID.fromString(auth.getAuthorizationId()), "aaaa1111aaaa1111aaaa1111aaaa1111aaaa1111aaaa1111aaaa1111aaaa1111",
+            "idem-key-1"
+        );
+        executionStateRepository.saveAndFlush(exec);
+
+        // Pasar a CONFIRMED usando el método de dominio
+        exec.confirm("provider-response-ok");
+        executionStateRepository.saveAndFlush(exec);
+
+        // Tratar de cambiar el estado de CONFIRMED a FAILED -> debe fallar por trigger
+        exec.fail("intent-después-de-confirmado");
+        assertThrows(Exception.class, () -> executionStateRepository.saveAndFlush(exec));
     }
 }

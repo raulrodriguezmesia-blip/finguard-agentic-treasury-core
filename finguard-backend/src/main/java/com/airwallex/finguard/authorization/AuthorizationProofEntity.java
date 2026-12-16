@@ -22,7 +22,7 @@ public class AuthorizationProofEntity {
     @Column(name = "id", nullable = false, updatable = false)
     private UUID id;
 
-    @Column(name = "authorization_id", nullable = false, updatable = false)
+    @Column(name = "authorization_id", nullable = true, updatable = false)
     private UUID authorizationId;
 
     @Column(name = "action_hash", length = 64, nullable = false, updatable = false)
@@ -67,7 +67,7 @@ public class AuthorizationProofEntity {
                                    String previousProofHash, String proofHash,
                                    String signature, String keyId, String signingAlg) {
         this.id = Objects.requireNonNull(id, "id must not be null");
-        this.authorizationId = Objects.requireNonNull(authorizationId, "authorizationId must not be null");
+        this.authorizationId = authorizationId;
         this.actionHash = Objects.requireNonNull(actionHash, "actionHash must not be null");
         this.decision = Objects.requireNonNull(decision, "decision must not be null");
         this.reason = Objects.requireNonNull(reason, "reason must not be null");
@@ -95,7 +95,7 @@ public class AuthorizationProofEntity {
         return String.join("|",
             "v1",
             id.toString(),
-            authorizationId.toString(),
+            authorizationId != null ? authorizationId.toString() : "",
             actionHash.toLowerCase(),
             decision.name(),
             escapeField(reason),
