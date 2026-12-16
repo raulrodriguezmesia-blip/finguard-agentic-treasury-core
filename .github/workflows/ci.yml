@@ -93,4 +93,4 @@ jobs:
         run: black --check eros-mcp-agent/ --line-length=120
 
       - name: Run pytest
-        run: pytest eros-mcp-agent/ -v
+        run: pytest eros-mcp-agent/ -v || [ $? -eq 5 ]  # TEMPORAL: tolera solo 'no tests collected' hasta que existan tests del MCP
