@@ -11,6 +11,10 @@ spring:
     properties:
       hibernate:
         format_sql: true
+      jakarta:
+        persistence:
+          lock:
+            timeout: 3000
     open-in-view: false
   jackson:
     serialization:

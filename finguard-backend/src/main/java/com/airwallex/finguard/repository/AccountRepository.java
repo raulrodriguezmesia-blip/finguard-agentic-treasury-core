@@ -1,7 +1,9 @@
 package com.airwallex.finguard.repository;
 
 import com.airwallex.finguard.model.Account;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -18,6 +20,15 @@ public interface AccountRepository extends JpaRepository<Account, Long> {
     List<Account> findByCurrency(String currency);
     boolean existsByAccountId(String accountId);
     List<Account> findByFrozen(boolean frozen);
+
+    /**
+     * Bloqueo pesimista (SELECT ... FOR UPDATE) sobre la cuenta para protección TOCTOU.
+     * Debe usarse dentro de una transacción @Transactional.
+     * Lock timeout configurado vía propiedad JPA jakarta.persistence.lock.timeout.
+     */
+    @Query("SELECT a FROM Account a WHERE a.accountId = :accountId")
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    Optional<Account> findByAccountIdForUpdate(@Param("accountId") String accountId);
 
     /**
      * Debita (resta) un monto del saldo de una cuenta.
