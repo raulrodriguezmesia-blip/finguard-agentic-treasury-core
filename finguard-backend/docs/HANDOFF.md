@@ -2,7 +2,7 @@
 
 ## Branch
 - `finguard-verification-contract-v1`
-- Last commit: `7f7afd1` (pushed to `personal` remote: `raulrodriguezmesia-blip/finguard-agentic-treasury-core.git`)
+- Last commit: `af84a01` (pushed to `personal` remote: `raulrodriguezmesia-blip/finguard-agentic-treasury-core.git`)
 - Working tree: clean
 
 ## What Was Delivered
@@ -11,19 +11,21 @@
 - `CanonicalAction` — deterministic SHA-256 hash of normalized action fields; length-prefixed serialization; currency-specific scale normalization via `Currency.getInstance().getDefaultFractionDigits()`; tenant/agent optional; validation of amount, currency, targetCurrency
 - `Authorization`, `AuthorizationProof` — JPA entities for authorization state and proof chain
 - `AuthorizationService` — fail-closed `verify()` with `@Value("${finguard.crypto.ed25519.key-id}")`
-- `InvalidCanonicalActionException` — typed `RuntimeException` with `reasonCode` (AMOUNT_NULL, AMOUNT_INVALID, AMOUNT_SCALE_EXCEEDED, CURRENCY_NULL, CURRENCY_UNKNOWN, TARGET_CURRENCY_NULL, TARGET_CURRENCY_UNKNOWN, SAME_CURRENCY, ACCOUNT_NULL, AMOUNT_EXCEEDS_SANITY_CAP)
+- `InvalidCanonicalActionException` — typed `RuntimeException` with `reasonCode`
 
 ### JPA Persistence
 - `AuthorizationEntity`, `AuthorizationProofEntity`, `ExecutionStateEntity` + repositories
-- `findByIdWithLock` for pessimistic locking (TOCTOU protection)
+- `findByIdWithLock` for pessimistic locking (TOCTOU protection on authorizations)
+- `findByAccountIdForUpdate` with `@Lock(PESSIMISTIC_WRITE)` on `AccountRepository` (pessimistic lock on accounts for TOCTOU protection)
 - Flyway migrations: `V1__init_authorization_tables.sql`, `V2__execution_state.sql`
 - Append-only proof chain via `previousProofHash` → `proofHash`
 - `@EnableJpaAuditing` removed from `FinGuardApplication.java`
 
 ### Crypto
 - `ProofCryptoService` — SHA-256, Ed25519 signing/verification, chain hash linking
-- `AuthorizationCryptoConfig` — `@Profile("test")` ephemeral keys; production bean validates `private-key`/`key-id` and throws `IllegalStateException` if missing
-- `finguard.crypto.ed25519.key-id` / `finguard.crypto.ed25519.private-key` in `application.yml` (env-var fallback)
+- `AuthorizationCryptoConfig` — `@Profile("test")` ephemeral keys; production bean validates `private-key`/`key-id`
+- `finguard.crypto.ed25519.key-id` / `finguard.crypto.ed25519.private-key` in `application.yml`
+- Lock timeout: `spring.jpa.properties.jakarta.persistence.lock.timeout: 3000` added to `application.yml`
 - `CryptoStartupValidator.java` deleted
 
 ### Execution Gateway (Three-Tram Flow)
@@ -38,30 +40,40 @@
 - `TreasuryController` — DENIED → 403 FORBIDDEN, other failures → 500; response includes `outcome`
 
 ### Tests
-- `CanonicalActionTest` — 14 tests, all verde (same amount different scale → same hash; separator injection → different hash; null/blank currency → CURRENCY_NULL; null/zero/negative amount → typed exception; unknown currency → CURRENCY_UNKNOWN; excess decimals → AMOUNT_SCALE_EXCEEDED; JPY 0-decimal valid/decimals rejected; KWD 3-decimal valid; ACCOUNT_NULL, TARGET_CURRENCY_NULL, TARGET_CURRENCY_UNKNOWN, SAME_CURRENCY)
-- `TreasuryExecutionGatewayTest` — 6 tests, all verde (null/negative/zero/null-currency/unknown-currency → DENY with zero interactions; excessDecimals → DENY with account repo interaction; valid → EXECUTING→CONFIRMED)
+- `CanonicalActionTest` — 14 tests, all verde
+- `TreasuryExecutionGatewayTest` — 6 tests, all verde
 - `ZeroHallucinationValidatorTest` — 4/4 verde
 - `AuthorizationConcurrencyTest` — 50-thread test (not executed at runtime)
-- `TreasuryControllerWebLayerTest` — `@WebMvcTest`, `@Disabled` (mock-based, pending rewrite); 32 known failures documented in `docs/KNOWN_FAILURES.md`
+- `TreasuryControllerWebLayerTest` — `@WebMvcTest`, `@Disabled` (mock-based, pending rewrite); 32 known failures in `docs/KNOWN_FAILURES.md`
 
 ### Build & CI
-- `pom.xml`: Testcontainers 1.21.3, Flyway, H2 test scope
-- `application-test.yml`: Flyway enabled, `ddl-auto: validate`, `locations: classpath:db/migration`; duplicate removed
-- `ci.yml`: Docker-in-Docker removed, Surefire artifact upload added, `|| true` removed from pytest step
 - `mvn -B clean test-compile` with JDK 21 → BUILD SUCCESS
-- `mvn -B -Dtest='CanonicalActionTest,TreasuryExecutionGatewayTest,ZeroHallucinationValidatorTest' test` → 29/29 pass
+- `mvn -B -Dtest='CanonicalActionTest,TreasuryExecutionGatewayTest,ZeroHallucinationValidatorTest' test` → **29/29 pass**
+- `ci.yml`: Docker-in-Docker removed, Surefire artifact upload added
+
+### ADRs (docs/adr/)
+- `ADR-001` — Modelo de fondos: Tramo A RESERVA, Tramo C DEBITA. verify() NO debita.
+- `ADR-002` — Orden de bloqueos (cuenta → autorización) + lock timeout 3s; DENY LOCK_TIMEOUT con evidencia.
+- `ADR-003` — Serialización de cadena: migración V3 nueva (nunca editar V1/V2), UNIQUE(previous_proof_hash), reintento acotado ante conflicto.
+- `ADR-004` — Evidencia de DENY sin autorización: authorization_id nullable, nunca lanzar antes de persistir.
+
+### Draft Migration (docs/drafts/)
+- `V3__draft.sql` — NO-EJECUTADO: UNIQUE(previous_proof_hash), authorization_id nullable, trigger de transiciones de execution_state
 
 ## Blockers (Not Resolved)
 
-### Docker/Testcontainers on Windows
-- Docker Desktop installed but inaccessible from Windows Java process (`Could not find a valid Docker environment`)
-- Blocks PostgreSQL integration tests (`AbstractPostgresIntegrationTest`, 3 integration test classes)
-- Cannot run F0 locally; needs CI "Integration Tests" job or WSL2 `mvn -B verify`
+### F0: PostgreSQL Integration Test Results — BLOCKED
+- WSL2 Ubuntu: `Wsl/Service/E_UNEXPECTED` — VM will not start
+- Docker Desktop: no TCP socket on ports 2375/2376; service not found
+- winget PostgreSQL 17: 403 Forbidden from EnterpriseDB download
+- **F0 cannot be obtained locally.** Next step: read CI run for commit `f367563`/`af84a01` on GitHub Actions (Integration Tests job).
 
-### Prompt 2 — Core Authorization Logic (Blocked Until F0)
-- Account lock + fund reservation in `verify()` (pessimistic `SELECT ... FOR UPDATE`, debit/credit balance)
-- UNIQUE constraint on `previous_proof_hash` for append-only chain
+### Prompt 2 — Core Authorization Logic (Blocked Until F0 Confirmed)
+Per ADRs, do NOT implement until CI results are reviewed:
+- Account lock + fund reservation in `verify()` (per ADR-001: verify() RESERVA, no debita)
+- UNIQUE constraint on `previous_proof_hash` via V3 (per ADR-003)
 - `/fx/convert` null currency handling
+- Lock timeout handling → DENY LOCK_TIMEOUT (per ADR-002)
 
 ### Prompt 3 — Wiring (Blocked Until Prompt 2)
 - `createAuthorization` into production flow
@@ -70,28 +82,27 @@
 
 ### Other Known Issues
 - `executeFxConversion` self-invocation bypasses transactional proxy (D4)
-- `IdempotencyService` still in-memory; needs DB migration
+- `IdempotencyService` still in-memory (V1 creates `idempotency_keys` table but service not migrated)
 - `/accounts` prod-profile restriction
 - README update pending
 - `buildRejected` discards failed/skipped lists (D8)
 
 ## Immediate Next Steps
-1. Obtain F0 PostgreSQL run results (CI "Integration Tests" job or WSL2)
-2. Write `docs/HANDOFF.md` ← **this document**
-3. Proceed to Prompt 2 core authorization logic
-4. Then Prompt 3 wiring
+1. Leer resultado de integración de CI para el commit `af84a01` (GitHub Actions → Integration Tests job)
+2. Con esos resultados, implementar F1 en el orden de los ADRs (ADR-001 → ADR-002 → ADR-003 → ADR-004)
+3. Luego Prompt 3 wiring
+4. Luego known issues (D4, IdempotencyService, /accounts, README, D8)
 
 ## Key Files
+- `src/main/java/com/airwallex/finguard/repository/AccountRepository.java` — `findByAccountIdForUpdate` + lock timeout
+- `src/main/java/com/airwallex/finguard/authorization/AuthorizationService.java` — verify() (DO NOT MODIFY until F0 confirmed)
 - `src/main/java/com/airwallex/finguard/authorization/CanonicalAction.java`
-- `src/main/java/com/airwallex/finguard/authorization/AuthorizationService.java`
 - `src/main/java/com/airwallex/finguard/authorization/InvalidCanonicalActionException.java`
 - `src/main/java/com/airwallex/finguard/authorization/AuthorizationCryptoConfig.java`
 - `src/main/java/com/airwallex/finguard/execution/TreasuryExecutionGateway.java`
 - `src/main/java/com/airwallex/finguard/controller/TreasuryController.java`
-- `src/main/resources/application.yml`
-- `src/main/resources/db/migration/V1__init_authorization_tables.sql`
-- `src/main/resources/db/migration/V2__execution_state.sql`
-- `src/test/java/com/airwallex/finguard/authorization/CanonicalActionTest.java`
-- `src/test/java/com/airwallex/finguard/execution/TreasuryExecutionGatewayTest.java`
-- `src/test/java/com/airwallex/finguard/security/ZeroHallucinationValidatorTest.java`
-- `docs/KNOWN_FAILURES.md`
+- `src/main/resources/application.yml` — lock timeout property
+- `src/main/resources/db/migration/V1__init_authorization_tables.sql` — DO NOT MODIFY (Flyway checksum)
+- `src/main/resources/db/migration/V2__execution_state.sql` — DO NOT MODIFY (Flyway checksum)
+- `docs/drafts/V3__draft.sql` — NO-EJECUTADO draft for F1
+- `docs/adr/ADR-001` through `ADR-004` — design decisions for F1
