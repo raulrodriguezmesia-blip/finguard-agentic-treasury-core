@@ -34,7 +34,7 @@ import os
 import re
 import time
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Set
 
 import httpx
@@ -53,6 +53,7 @@ DEFAULT_REQUEST_TIMEOUT_S = 30
 @dataclass(frozen=True)
 class ToolContext:
     """Immutable runtime configuration shared by all tool handlers."""
+
     finguard_backend_url: str
     request_timeout_seconds: int = DEFAULT_REQUEST_TIMEOUT_S
     max_output_chars: int = 100_000
@@ -62,9 +63,7 @@ def build_context() -> ToolContext:
     """Materializes ToolContext from the environment."""
     return ToolContext(
         finguard_backend_url=os.environ.get("FINGUARD_BACKEND_URL", DEFAULT_FINGUARD_URL),
-        request_timeout_seconds=int(
-            os.environ.get("MCP_TIMEOUT_SECONDS", str(DEFAULT_REQUEST_TIMEOUT_S))
-        ),
+        request_timeout_seconds=int(os.environ.get("MCP_TIMEOUT_SECONDS", str(DEFAULT_REQUEST_TIMEOUT_S))),
     )
 
 
@@ -119,9 +118,7 @@ def _envelope(
     return {
         "tool": tool,
         "status": status,
-        "execution_time_ms": round(
-            (time.perf_counter_ns() - started_ns) / 1_000_000.0, 3
-        ),
+        "execution_time_ms": round((time.perf_counter_ns() - started_ns) / 1_000_000.0, 3),
         "data": data,
         "error_details": error_details,
     }
@@ -143,6 +140,7 @@ def _tail(text: str, limit: int) -> str:
 # ---------------------------------------------------------------------------
 # HTTP client for FinGuard backend communication
 # ---------------------------------------------------------------------------
+
 
 class FinGuardClient:
     """HTTP client for communicating with the FinGuard Java backend."""
@@ -166,8 +164,9 @@ class FinGuardClient:
         response.raise_for_status()
         return response.json()
 
-    async def post(self, path: str, json_body: Optional[Dict[str, Any]] = None,
-                   headers: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
+    async def post(
+        self, path: str, json_body: Optional[Dict[str, Any]] = None, headers: Optional[Dict[str, str]] = None
+    ) -> Dict[str, Any]:
         client = await self._get_client()
         response = await client.post(path, json=json_body, headers=headers)
         response.raise_for_status()
@@ -216,8 +215,7 @@ def _validate_required_string(value: Any, field_name: str, max_length: int) -> s
     return _validate_optional_string(value, field_name, max_length, allow_empty=False)
 
 
-def _validate_optional_string(value: Any, field_name: str, max_length: int,
-                              allow_empty: bool = True) -> str:
+def _validate_optional_string(value: Any, field_name: str, max_length: int, allow_empty: bool = True) -> str:
     if value is None:
         return ""
     if not isinstance(value, str):
@@ -253,6 +251,7 @@ def _validate_amount(value: Any) -> str:
 # ---------------------------------------------------------------------------
 # Tool definitions (strict JSON Schema, additionalProperties=false)
 # ---------------------------------------------------------------------------
+
 
 def _tool(name: str, description: str, schema: Dict[str, Any]) -> Tool:
     return Tool(name=name, description=description, inputSchema=schema)
@@ -384,6 +383,7 @@ HANDLERS: Dict[str, Callable[[Dict[str, Any], ToolContext], Awaitable[Dict[str, 
 # Tool handlers
 # ---------------------------------------------------------------------------
 
+
 async def handle_get_treasury_health(args: Dict[str, Any], ctx: ToolContext) -> Dict[str, Any]:
     _reject_unknown_args(args, set())
     client = await get_finguard_client()
@@ -478,6 +478,7 @@ HANDLERS["get_fx_rates"] = handle_get_fx_rates
 # MCP plumbing
 # ---------------------------------------------------------------------------
 
+
 @server.list_tools()
 async def list_tools() -> List[Tool]:
     """Lists every deterministic tool this server exposes."""
@@ -520,8 +521,7 @@ async def call_tool(name: str, arguments: Dict[str, Any]) -> List[TextContent]:
         else:
             envelope = _envelope(name, STATUS_SUCCESS, started_ns, data=data)
 
-    logger.info("tool=%s status=%s execution_time_ms=%.3f",
-                name, envelope["status"], envelope["execution_time_ms"])
+    logger.info("tool=%s status=%s execution_time_ms=%.3f", name, envelope["status"], envelope["execution_time_ms"])
     return _to_content(envelope)
 
 
