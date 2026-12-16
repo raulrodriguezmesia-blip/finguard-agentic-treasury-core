@@ -64,13 +64,9 @@
 
 - **Run**: `49682227362`, commit `af84a01`, branch `finguard-verification-contract-v1`
 - **Conclusion**: **failure** (completed 2026-12-16T00:19:22Z)
-- **Duration**: ~9 seconds — failed almost immediately
-- **Job `java-backend`**: failure in step **Build with Maven** (step 4)
-- **Tests**: skipped (did not run due to compile failure)
-- **`integration-tests`**: skipped (blocked by java-backend failure)
-- **Logs**: inaccessible via API (requires admin rights on the private repository)
-- **Artifacts**: none
-- **Next action**: user must open `https://github.com/raulrodriguezmesia-blip/finguard-agentic-treasury-core/actions/runs/49682227362` in a browser with their session and copy the `Tests run:` lines from the Build with Maven step
+- **Duration**: ~9 seconds
+- **Cause**: The run used the **OLD workflow `.github/workflows/ci-cd.yml`**, which has `working-directory ./finguard-agentic-core` — a path that does not exist. It failed in the checkout/build step BEFORE any compilation or test execution. It does NOT indicate a code compilation failure.
+- **Next step**: `git rm .github/workflows/ci-cd.yml`, push with the current `ci.yml`, then read the first real result from `ci.yml`.
 
 ### F0: PostgreSQL Integration Test Results — BLOCKED
 - WSL2 Ubuntu: `Wsl/Service/E_UNEXPECTED` — VM will not start
