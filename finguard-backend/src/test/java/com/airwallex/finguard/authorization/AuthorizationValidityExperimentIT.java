@@ -1,0 +1,129 @@
+package com.airwallex.finguard.authorization;
+
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.test.context.ActiveProfiles;
+
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/**
+ * Experimento de validez de autorizaciÃ³n en tiempo de ejecuciÃ³n.
+ * Cableado a persistencia real (Fase 1).
+ */
+@SpringBootTest
+@ActiveProfiles("test")
+@DisplayName("Authorization Validity at Execution Time — Experiment")
+class AuthorizationValidityExperimentIT extends AbstractPostgresIntegrationIT {
+
+    @Autowired
+    private AuthorizationService authorizationService;
+
+    @Test
+    @DisplayName("DENY: autorizaciÃ³n revocada antes de ejecutar â†’ DENY + proof persistido")
+    void revokedAuthorizationBeforeExecutionShouldDeny() {
+        CanonicalAction action = new CanonicalAction(
+            "CONVERT_FX", "ACC_USD_001", "ACC_EUR_002",
+            new BigDecimal("10000.00"), "USD", "EUR"
+        );
+
+        Authorization auth = authorizationService.createAuthorization(
+            action, "v1.0.0", Instant.now().plus(1, ChronoUnit.HOURS)
+        );
+        assertThat(auth.getState()).isEqualTo(AuthorizationState.AUTHORIZED);
+
+        authorizationService.revokeAuthorization(auth.getAuthorizationId(), "Approval revoked by risk team");
+
+        AuthorizationProof proof = authorizationService.verify(auth.getAuthorizationId(), action);
+
+        assertThat(proof.getDecision()).isEqualTo(AuthorizationDecision.DENY);
+        assertThat(proof.getReason()).contains("revoked");
+        assertThat(proof.getActionHash()).isEqualTo(action.getActionHash());
+        assertThat(proof.getPolicyVersion()).isEqualTo("v1.0.0");
+        assertThat(proof.getTimestamp()).isNotNull();
+    }
+
+    @Test
+    @DisplayName("ALLOW: autorizaciÃ³n vigente â†’ ALLOW + consumida")
+    void validAuthorizationAtExecutionShouldAllow() {
+        CanonicalAction action = new CanonicalAction(
+            "CONVERT_FX", "ACC_USD_001", "ACC_EUR_002",
+            new BigDecimal("10000.00"), "USD", "EUR"
+        );
+
+        Authorization auth = authorizationService.createAuthorization(
+            action, "v1.0.0", Instant.now().plus(1, ChronoUnit.HOURS)
+        );
+
+        AuthorizationProof proof = authorizationService.verify(auth.getAuthorizationId(), action);
+
+        assertThat(proof.getDecision()).isEqualTo(AuthorizationDecision.ALLOW);
+        assertThat(proof.getActionHash()).isEqualTo(action.getActionHash());
+    }
+
+    @Test
+    @DisplayName("DENY: action hash mismatch â†’ DENY (referencial)")
+    void actionHashMismatchShouldDeny() {
+        CanonicalAction originalAction = new CanonicalAction(
+            "CONVERT_FX", "ACC_USD_001", "ACC_EUR_002",
+            new BigDecimal("10000.00"), "USD", "EUR"
+        );
+
+        Authorization auth = authorizationService.createAuthorization(
+            originalAction, "v1.0.0", Instant.now().plus(1, ChronoUnit.HOURS)
+        );
+
+        CanonicalAction tamperedAction = new CanonicalAction(
+            "CONVERT_FX", "ACC_USD_001", "ACC_EUR_002",
+            new BigDecimal("50000.00"), "USD", "EUR"
+        );
+
+        AuthorizationProof proof = authorizationService.verify(auth.getAuthorizationId(), tamperedAction);
+
+        assertThat(proof.getDecision()).isEqualTo(AuthorizationDecision.DENY);
+        assertThat(proof.getReason()).contains("hash mismatch");
+    }
+
+    @Test
+    @DisplayName("DENY: autorizaciÃ³n expirada â†’ DENY")
+    void expiredAuthorizationShouldDeny() {
+        CanonicalAction action = new CanonicalAction(
+            "CONVERT_FX", "ACC_USD_001", "ACC_EUR_002",
+            new BigDecimal("10000.00"), "USD", "EUR"
+        );
+
+        Authorization auth = authorizationService.createAuthorization(
+            action, "v1.0.0", Instant.now().minus(1, ChronoUnit.HOURS)
+        );
+
+        AuthorizationProof proof = authorizationService.verify(auth.getAuthorizationId(), action);
+
+        assertThat(proof.getDecision()).isEqualTo(AuthorizationDecision.DENY);
+        assertThat(proof.getReason()).contains("expired");
+    }
+
+    @Test
+    @DisplayName("DENY: autorizaciÃ³n ya consumida (uso Ãºnico) â†’ DENY")
+    void consumedAuthorizationShouldDenyOnSecondUse() {
+        CanonicalAction action = new CanonicalAction(
+            "CONVERT_FX", "ACC_USD_001", "ACC_EUR_002",
+            new BigDecimal("10000.00"), "USD", "EUR"
+        );
+
+        Authorization auth = authorizationService.createAuthorization(
+            action, "v1.0.0", Instant.now().plus(1, ChronoUnit.HOURS)
+        );
+
+        AuthorizationProof first = authorizationService.verify(auth.getAuthorizationId(), action);
+        assertThat(first.getDecision()).isEqualTo(AuthorizationDecision.ALLOW);
+
+        AuthorizationProof second = authorizationService.verify(auth.getAuthorizationId(), action);
+        assertThat(second.getDecision()).isEqualTo(AuthorizationDecision.DENY);
+        assertThat(second.getReason()).contains("already consumed");
+    }
+}

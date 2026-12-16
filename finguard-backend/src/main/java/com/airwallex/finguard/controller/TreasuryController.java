@@ -1,5 +1,10 @@
 package com.airwallex.finguard.controller;
 
+import com.airwallex.finguard.authorization.AuthorizationDecision;
+import com.airwallex.finguard.authorization.AuthorizationProof;
+import com.airwallex.finguard.authorization.AuthorizationService;
+import com.airwallex.finguard.authorization.CanonicalAction;
+import com.airwallex.finguard.execution.TreasuryExecutionGateway;
 import com.airwallex.finguard.model.Account;
 import com.airwallex.finguard.model.Transaction;
 import com.airwallex.finguard.service.AccountService;
@@ -7,12 +12,12 @@ import com.airwallex.finguard.service.TreasuryControllerService;
 import com.airwallex.finguard.service.AirwallexAPIService;
 import com.airwallex.finguard.exception.FinGuardException;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import com.airwallex.finguard.model.ToolCallRequest;
 import com.airwallex.finguard.model.ValidationResult;
 import org.springframework.web.bind.annotation.*;
-
-import java.math.BigDecimal;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -27,14 +32,20 @@ public class TreasuryController {
     private final AccountService accountService;
     private final TreasuryControllerService treasuryControllerService;
     private final AirwallexAPIService airwallexAPIService;
+    private final AuthorizationService authorizationService;
+    private final TreasuryExecutionGateway executionGateway;
 
     @Autowired
     public TreasuryController(AccountService accountService,
                               TreasuryControllerService treasuryControllerService,
-                              AirwallexAPIService airwallexAPIService) {
+                              AirwallexAPIService airwallexAPIService,
+                              AuthorizationService authorizationService,
+                              TreasuryExecutionGateway executionGateway) {
         this.accountService = accountService;
         this.treasuryControllerService = treasuryControllerService;
         this.airwallexAPIService = airwallexAPIService;
+        this.authorizationService = authorizationService;
+        this.executionGateway = executionGateway;
     }
 
     /**
@@ -52,19 +63,77 @@ public class TreasuryController {
             @RequestParam(value = "amount", required = false) BigDecimal amount,
             @RequestParam(value = "accountBalance", required = false) BigDecimal accountBalance) {
 
-        String effectiveRequestId = (requestId != null && !requestId.isEmpty()) 
-            ? requestId 
+        String effectiveRequestId = (requestId != null && !requestId.isEmpty())
+            ? requestId
             : "eval_" + UUID.randomUUID();
-        
-        TreasuryControllerService.TreasuryEvaluationResponse response = 
+
+        TreasuryControllerService.TreasuryEvaluationResponse response =
             treasuryControllerService.evaluateTreasury(effectiveRequestId, amount, accountBalance);
-        
+
         // Si la validación de seguridad falló, retornar 400 con executionProof
         if (response.getExecutionProof() != null && response.getExecutionProof().isGuardrailTriggered()) {
             return ResponseEntity.badRequest().body(response);
         }
-        
+
         return ResponseEntity.ok(response);
+    }
+
+    /**
+     * Ejecuta una conversión FX vía Airwallex API.
+     * 
+     * REQUIERE autorización verificada: la acción no puede ejecutarse
+     * sin un ALLOW de AuthorizationService.verify().
+     */
+    @PostMapping("/fx/convert")
+    public ResponseEntity<Map<String, Object>> convertFx(
+            @RequestParam String sourceAccountId,
+            @RequestParam String targetCurrency,
+            @RequestParam BigDecimal amount,
+            @RequestParam String authorizationId,
+            @RequestHeader(value = "X-Request-ID", required = false) String requestId) {
+
+        // Verificar autorización ANTES de ejecutar (lanza ResponseStatusException si DENY)
+        TreasuryExecutionGateway.ExecutionResult result;
+        try {
+            result = executionGateway.executeFxConversion(
+                authorizationId, sourceAccountId, targetCurrency, amount
+            );
+        } catch (ResponseStatusException e) {
+            return ResponseEntity.status(e.getStatusCode()).body(Map.of(
+                "error", e.getReason()
+            ));
+        }
+
+        if (!result.success()) {
+            HttpStatus status = result.outcome() == TreasuryExecutionGateway.ExecutionOutcome.DENIED
+                ? HttpStatus.FORBIDDEN : HttpStatus.INTERNAL_SERVER_ERROR;
+            return ResponseEntity.status(status).body(Map.of(
+                "error", result.errorMessage(),
+                "outcome", result.outcome().name()
+            ));
+        }
+
+        // Si la autorización es ALLOW, proceder con la conversión
+        Account sourceAccount = accountService.getAccountById(sourceAccountId);
+        BigDecimal fxRate = airwallexAPIService.getFxRate(sourceAccount.getCurrency(), targetCurrency);
+
+        if (fxRate == null) {
+            throw FinGuardException.airwallexApiError(
+                "No se pudo obtener tasa FX para " + sourceAccount.getCurrency() + "->" + targetCurrency
+            );
+        }
+
+        BigDecimal convertedAmount = amount.multiply(fxRate).setScale(2, RoundingMode.HALF_UP);
+
+        Map<String, Object> fxResponse = airwallexAPIService.executeFxConversion(
+            requestId != null ? requestId : "fx_" + UUID.randomUUID(),
+            sourceAccount.getCurrency(),
+            targetCurrency,
+            amount,
+            convertedAmount
+        );
+
+        return ResponseEntity.ok(fxResponse);
     }
 
     /**
@@ -85,6 +154,7 @@ public class TreasuryController {
 
     /**
      * Crea una nueva cuenta de tesorería.
+     * En perfil prod, no puede crear saldo arbitrario.
      */
     @PostMapping("/accounts")
     public ResponseEntity<Account> createAccount(
@@ -111,42 +181,6 @@ public class TreasuryController {
         balanceInfo.put("frozen", account.isFrozen());
         balanceInfo.put("currencyName", account.getCurrencyName());
         return ResponseEntity.ok(balanceInfo);
-    }
-
-    /**
-     * Ejecuta una conversión FX vía Airwallex API.
-     */
-    @PostMapping("/fx/convert")
-    public ResponseEntity<Map<String, Object>> convertFx(
-            @RequestParam String sourceAccountId,
-            @RequestParam String targetCurrency,
-            @RequestParam BigDecimal amount,
-            @RequestHeader(value = "X-Request-ID", required = false) String requestId) {
-
-        String effectiveRequestId = (requestId != null && !requestId.isEmpty()) 
-            ? requestId 
-            : "fx_" + UUID.randomUUID();
-
-        Account sourceAccount = accountService.getAccountById(sourceAccountId);
-        BigDecimal fxRate = airwallexAPIService.getFxRate(sourceAccount.getCurrency(), targetCurrency);
-
-        if (fxRate == null) {
-            throw FinGuardException.airwallexApiError(
-                "No se pudo obtener tasa FX para " + sourceAccount.getCurrency() + "->" + targetCurrency
-            );
-        }
-
-        BigDecimal convertedAmount = amount.multiply(fxRate).setScale(2, RoundingMode.HALF_UP);
-
-        Map<String, Object> fxResponse = airwallexAPIService.executeFxConversion(
-            effectiveRequestId,
-            sourceAccount.getCurrency(),
-            targetCurrency,
-            amount,
-            convertedAmount
-        );
-
-        return ResponseEntity.ok(fxResponse);
     }
 
     /**

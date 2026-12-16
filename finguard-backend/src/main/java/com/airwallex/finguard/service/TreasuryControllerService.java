@@ -96,6 +96,8 @@ public class TreasuryControllerService {
         // 0. Validación Zero-Hallucination (guardrail de seguridad determinista)
         ToolCallRequest toolCall = new ToolCallRequest(requestId, "CONVERT_FX", amount, null, accountBalance);
         ValidationResult validation = zeroHallucinationValidator.validateToolCall(toolCall);
+        ValidationResult.ExecutionProof executionProof = validation.getExecutionProof();
+        
         if (!"APPROVED".equals(validation.getStatus())) {
             log.warn("Validación de seguridad fallida (requestId={}): {} - {}",
                 requestId, validation.getStatus(), validation.getMessage());
@@ -104,7 +106,7 @@ public class TreasuryControllerService {
                 .requestId(requestId)
                 .duplicate(false)
                 .empty(false)
-                .executionProof(validation.getExecutionProof())
+                .executionProof(executionProof)
                 .build();
             return errorResponse;
         }
@@ -118,6 +120,7 @@ public class TreasuryControllerService {
             if (accounts.isEmpty()) {
                 return TreasuryEvaluationResponse.builder()
                     .requestId(requestId)
+                    .executionProof(executionProof)
                     .empty(true)
                     .build();
             }
@@ -183,6 +186,7 @@ public class TreasuryControllerService {
                 .totalLiquidity(totalLiquidity)
                 .totalReserved(totalReserved)
                 .liquidityAdequate(liquidityAdequate)
+                .executionProof(executionProof)
                 .build();
 
         } catch (Exception e) {
@@ -365,7 +369,7 @@ public class TreasuryControllerService {
         }
 
         // Actualizar balances - usar accountId como String para el repositorio
-        accountRepository.updateBalance(sourceAccount.getAccountId(), amount, false);
+        accountRepository.debitBalance(sourceAccount.getAccountId(), amount);
 
         // Buscar o crear cuenta destino
         Optional<Account> targetAccountOpt = accountRepository.findAll().stream()
@@ -374,7 +378,7 @@ public class TreasuryControllerService {
 
         if (targetAccountOpt.isPresent()) {
             Account targetAccount = targetAccountOpt.get();
-            accountRepository.updateBalance(targetAccount.getAccountId(), convertedAmount, true);
+            accountRepository.creditBalance(targetAccount.getAccountId(), convertedAmount);
         } else {
             // Crear cuenta destino automáticamente (para demo)
             Account newAccount = new Account(

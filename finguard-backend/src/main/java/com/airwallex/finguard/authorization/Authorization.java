@@ -1,0 +1,75 @@
+package com.airwallex.finguard.authorization;
+
+import java.time.Instant;
+import java.util.UUID;
+
+/**
+ * Objeto de autorización ligado a una acción canónica.
+ * 
+ * Contiene: actionHash, policyVersion, vigencia/expiración, estado.
+ * 
+ * Ciclo de vida: REQUESTED → AUTHORIZED → CONSUMED / EXPIRED / REVOKED / REJECTED
+ */
+public class Authorization {
+
+    private final String authorizationId;
+    private final String actionHash;
+    private final String policyVersion;
+    private final Instant createdAt;
+    private final Instant expiresAt;
+    private AuthorizationState state;
+    private String revokedReason;
+
+    public Authorization(String actionHash, String policyVersion, Instant expiresAt) {
+        this.authorizationId = UUID.randomUUID().toString();
+        this.actionHash = actionHash;
+        this.policyVersion = policyVersion;
+        this.createdAt = Instant.now();
+        this.expiresAt = expiresAt;
+        this.state = AuthorizationState.REQUESTED;
+    }
+
+    public String getAuthorizationId() { return authorizationId; }
+    public String getActionHash() { return actionHash; }
+    public String getPolicyVersion() { return policyVersion; }
+    public Instant getCreatedAt() { return createdAt; }
+    public Instant getExpiresAt() { return expiresAt; }
+    public AuthorizationState getState() { return state; }
+    public String getRevokedReason() { return revokedReason; }
+
+    public void authorize() {
+        if (state != AuthorizationState.REQUESTED) {
+            throw new IllegalStateException("Cannot authorize from state: " + state);
+        }
+        this.state = AuthorizationState.AUTHORIZED;
+    }
+
+    public void revoke(String reason) {
+        if (state == AuthorizationState.CONSUMED) {
+            throw new IllegalStateException("Cannot revoke a consumed authorization");
+        }
+        this.state = AuthorizationState.REVOKED;
+        this.revokedReason = reason;
+    }
+
+    public void expire() {
+        if (state == AuthorizationState.AUTHORIZED) {
+            this.state = AuthorizationState.EXPIRED;
+        }
+    }
+
+    public void consume() {
+        if (state != AuthorizationState.AUTHORIZED) {
+            throw new IllegalStateException("Cannot consume from state: " + state);
+        }
+        this.state = AuthorizationState.CONSUMED;
+    }
+
+    public boolean isExpired() {
+        return Instant.now().isAfter(expiresAt);
+    }
+
+    public boolean isValid() {
+        return state == AuthorizationState.AUTHORIZED && !isExpired();
+    }
+}
