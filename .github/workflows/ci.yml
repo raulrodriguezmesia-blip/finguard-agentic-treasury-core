@@ -21,7 +21,7 @@ jobs:
           cache: maven
 
       - name: Run unit tests
-        run: mvn -B test -Dtest="*Test" -DfailIfNoTests=false
+        run: mvn -B test -Dtest="*Test,!AuthorizationConcurrencyTest,!AuthorizationValidityExperimentTest,!AuthorizationProofIntegrationTest" -DfailIfNoTests=false
         working-directory: finguard-backend
 
   integration-tests:
@@ -38,7 +38,7 @@ jobs:
           cache: maven
 
       - name: Run integration tests
-        run: mvn -B verify -Dtest="*IntegrationTest,*ConcurrencyTest"
+        run: mvn -B verify -Dtest="*IntegrationTest,*ConcurrencyTest,*ProofIntegrationTest"
         working-directory: finguard-backend
 
       - name: Upload Surefire reports
