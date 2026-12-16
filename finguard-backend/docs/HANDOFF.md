@@ -60,19 +60,28 @@
 ### Draft Migration (docs/drafts/)
 - `V3__draft.sql` — NO-EJECUTADO: UNIQUE(previous_proof_hash), authorization_id nullable, trigger de transiciones de execution_state
 
-## Blockers (Not Resolved)
+## CI Result (read from GitHub Actions API)
+
+- **Run**: `49682227362`, commit `af84a01`, branch `finguard-verification-contract-v1`
+- **Conclusion**: **failure** (completed 2026-12-16T00:19:22Z)
+- **Duration**: ~9 seconds — failed almost immediately
+- **Job `java-backend`**: failure in step **Build with Maven** (step 4)
+- **Tests**: skipped (did not run due to compile failure)
+- **`integration-tests`**: skipped (blocked by java-backend failure)
+- **Logs**: inaccessible via API (requires admin rights on the private repository)
+- **Artifacts**: none
+- **Next action**: user must open `https://github.com/raulrodriguezmesia-blip/finguard-agentic-treasury-core/actions/runs/49682227362` in a browser with their session and copy the `Tests run:` lines from the Build with Maven step
 
 ### F0: PostgreSQL Integration Test Results — BLOCKED
 - WSL2 Ubuntu: `Wsl/Service/E_UNEXPECTED` — VM will not start
 - Docker Desktop: no TCP socket on ports 2375/2376; service not found
 - winget PostgreSQL 17: 403 Forbidden from EnterpriseDB download
-- **F0 cannot be obtained locally.** Next step: read CI run for commit `f367563`/`af84a01` on GitHub Actions (Integration Tests job).
+- **F0 cannot be obtained locally.** CI run also failed at compile step, so integration tests never ran.
 
 ### Prompt 2 — Core Authorization Logic (Blocked Until F0 Confirmed)
 Per ADRs, do NOT implement until CI results are reviewed:
 - Account lock + fund reservation in `verify()` (per ADR-001: verify() RESERVA, no debita)
 - UNIQUE constraint on `previous_proof_hash` via V3 (per ADR-003)
-- `/fx/convert` null currency handling
 - Lock timeout handling → DENY LOCK_TIMEOUT (per ADR-002)
 
 ### Prompt 3 — Wiring (Blocked Until Prompt 2)
@@ -88,10 +97,10 @@ Per ADRs, do NOT implement until CI results are reviewed:
 - `buildRejected` discards failed/skipped lists (D8)
 
 ## Immediate Next Steps
-1. Leer resultado de integración de CI para el commit `af84a01` (GitHub Actions → Integration Tests job)
-2. Con esos resultados, implementar F1 en el orden de los ADRs (ADR-001 → ADR-002 → ADR-003 → ADR-004)
-3. Luego Prompt 3 wiring
-4. Luego known issues (D4, IdempotencyService, /accounts, README, D8)
+1. User: open CI run `49682227362` in browser, copy `Tests run:` lines from Build with Maven step
+2. With CI results, implement F1 in ADR order (ADR-001 → ADR-002 → ADR-003 → ADR-004)
+3. Then Prompt 3 wiring
+4. Then known issues (D4, IdempotencyService, /accounts, README, D8)
 
 ## Key Files
 - `src/main/java/com/airwallex/finguard/repository/AccountRepository.java` — `findByAccountIdForUpdate` + lock timeout
