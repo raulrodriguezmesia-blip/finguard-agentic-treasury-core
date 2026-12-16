@@ -19,7 +19,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 @SpringBootTest
 @ActiveProfiles("test")
 @DisplayName("Authorization Validity at Execution Time — Experiment")
-class AuthorizationValidityExperimentTest extends AbstractPostgresIntegrationTest {
+class AuthorizationValidityExperimentIT extends AbstractPostgresIntegrationIT {
 
     @Autowired
     private AuthorizationService authorizationService;

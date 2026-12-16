@@ -30,7 +30,7 @@ import static org.junit.jupiter.api.Assertions.*;
  */
 @SpringBootTest
 @ActiveProfiles("test")
-class AuthorizationProofIntegrationTest extends AbstractPostgresIntegrationTest {
+class AuthorizationProofIT extends AbstractPostgresIntegrationIT {
 
     @Autowired
     private AuthorizationService authorizationService;

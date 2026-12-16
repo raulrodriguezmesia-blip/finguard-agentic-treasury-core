@@ -21,7 +21,7 @@ jobs:
           cache: maven
 
       - name: Run unit tests
-        run: mvn -B test -Dtest="*Test,!AuthorizationConcurrencyTest,!AuthorizationValidityExperimentTest,!AuthorizationProofIntegrationTest" -DfailIfNoTests=false
+        run: mvn -B test
         working-directory: finguard-backend
 
   integration-tests:
@@ -38,7 +38,7 @@ jobs:
           cache: maven
 
       - name: Run integration tests
-        run: mvn -B verify -Dtest="*IntegrationTest,*ConcurrencyTest,*ProofIntegrationTest"
+        run: mvn -B verify -DskipTests=false
         working-directory: finguard-backend
 
       - name: Upload Surefire reports
@@ -47,6 +47,13 @@ jobs:
         with:
           name: surefire-reports
           path: finguard-backend/target/surefire-reports/
+
+      - name: Upload Failsafe reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: failsafe-reports
+          path: finguard-backend/target/failsafe-reports/
 
   security-scan:
     name: Security Scan (Trivy)
@@ -83,7 +90,7 @@ jobs:
         run: flake8 eros-mcp-agent/ --max-line-length=120
 
       - name: Run black
-        run: black --check eros-mcp-agent/
+        run: black --check eros-mcp-agent/ --line-length=120
 
       - name: Run pytest
         run: pytest eros-mcp-agent/ -v
