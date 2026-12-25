@@ -160,12 +160,17 @@
         </dependency>
 
         <!-- Flyway for database migrations -->
-        <!-- Versions managed by Spring Boot 3.2.0 BOM (Flyway 9.22.x). flyway-database-postgresql
-             module does not exist in Flyway 9.x; the PostgreSQL database support is included
-             in flyway-core itself. -->
+        <!-- Resolved Flyway is 11.7.2 (not the 9.22.x implied by some BOM comments).
+             Flyway 11 moved PostgreSQL support to a separate module; both artifacts
+             must be version-aligned or Flyway fails with "Unsupported Database". -->
         <dependency>
             <groupId>org.flywaydb</groupId>
             <artifactId>flyway-core</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.flywaydb</groupId>
+            <artifactId>flyway-database-postgresql</artifactId>
+            <version>11.7.2</version>
         </dependency>
     </dependencies>
 
