@@ -1,6 +1,7 @@
 package com.airwallex.finguard.authorization;
 
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -17,6 +18,8 @@ import com.airwallex.finguard.authorization.CanonicalAction;
 import com.airwallex.finguard.authorization.ProofCryptoService;
 import com.airwallex.finguard.execution.ExecutionState;
 import com.airwallex.finguard.execution.ExecutionStateRepository;
+import com.airwallex.finguard.model.Account;
+import com.airwallex.finguard.repository.AccountRepository;
 
 import java.math.BigDecimal;
 import java.security.KeyPair;
@@ -61,6 +64,28 @@ class AuthorizationProofIT extends AbstractPostgresIntegrationIT {
 
     @Autowired
     private ExecutionStateRepository executionStateRepository;
+
+    @Autowired
+    private AccountRepository accountRepository;
+
+    @BeforeEach
+    void ensureSeedAccounts() {
+        ensureAccount("ACC_USD_001", "USD", new BigDecimal("1000000"));
+        ensureAccount("ACC_EUR_002", "EUR", new BigDecimal("1000000"));
+        ensureAccount("ACC_USD_003", "USD", new BigDecimal("1000000"));
+    }
+
+    private void ensureAccount(String accountId, String currency, BigDecimal balance) {
+        if (!accountRepository.existsByAccountId(accountId)) {
+            accountRepository.save(new Account(accountId, currency, balance, currency + " Account"));
+        }
+    }
+
+    /** 64 caracteres hex (SHA-256 size) a partir de dos UUIDs, para fixtures válidos. */
+    private static String hex64() {
+        return UUID.randomUUID().toString().replace("-", "")
+            + UUID.randomUUID().toString().replace("-", "");
+    }
 
     @Test
     void shouldDenyAfterRevocationAndPersistSignedChainedProof() {
@@ -265,13 +290,16 @@ class AuthorizationProofIT extends AbstractPostgresIntegrationIT {
     }
 
     @Test
-    void duplicatePreviousProofHashThrowsDataIntegrityViolation() {
-        // Crear dos proofs con el mismo previous_proof_hash -> segundo debe fallar
+void duplicatePreviousProofHashThrowsDataIntegrityViolation() {
+        // Crear two proofs con el mismo previous_proof_hash -> segundo debe fallar.
+        // Usar hashes hex válidos (64 chars) y un previous hash único para que la
+        // única restricción en juego sea uk_authorization_proofs_previous_proof_hash.
+        String previousHash = hex64();
         UUID firstId = UUID.randomUUID();
         AuthorizationProofEntity first = new AuthorizationProofEntity(
             firstId, null, "aaaa1111aaaa1111aaaa1111aaaa1111aaaa1111aaaa1111aaaa1111aaaa1111",
             AuthorizationDecision.DENY, "test", "v1.0.0", Instant.now(),
-            "GENESIS", "hash1_0000000000000000000000000000000000000000000000000000000000",
+            previousHash, hex64(),
             "sig1", "key-1", "Ed25519"
         );
         proofRepository.save(first);
@@ -280,7 +308,7 @@ class AuthorizationProofIT extends AbstractPostgresIntegrationIT {
         AuthorizationProofEntity second = new AuthorizationProofEntity(
             secondId, null, "bbbb2222bbbb2222bbbb2222bbbb2222bbbb2222bbbb2222bbbb2222bbbb2222",
             AuthorizationDecision.DENY, "test", "v1.0.0", Instant.now(),
-            "GENESIS", "hash2_0000000000000000000000000000000000000000000000000000000000",
+            previousHash, hex64(),
             "sig2", "key-1", "Ed25519"
         );
 
@@ -291,10 +319,10 @@ class AuthorizationProofIT extends AbstractPostgresIntegrationIT {
     void denyProofWithNullAuthorizationIdIsPersisted() {
         // Persistir un proof DENY con authorization_id = null (ADR-004)
         UUID proofId = UUID.randomUUID();
-        AuthorizationProofEntity proof = new AuthorizationProofEntity(
+AuthorizationProofEntity proof = new AuthorizationProofEntity(
             proofId, null, "cccc3333cccc3333cccc3333cccc3333cccc3333cccc3333cccc3333cccc3333",
             AuthorizationDecision.DENY, "Authorization not found", "v1.0.0",
-            Instant.now(), "GENESIS", "hash3_0000000000000000000000000000000000000000000000000000000000",
+            Instant.now(), hex64(), hex64(),
             "sig3", "key-1", "Ed25519"
         );
         AuthorizationProofEntity saved = proofRepository.save(proof);

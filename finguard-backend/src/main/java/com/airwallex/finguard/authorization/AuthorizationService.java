@@ -7,6 +7,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.UUID;
 
 /**
@@ -162,7 +163,10 @@ public class AuthorizationService {
             .map(AuthorizationProofEntity::getProofHash)
             .orElse(ProofCryptoService.GENESIS_HASH);
 
-        Instant evaluatedAt = Instant.now();
+        // Truncar a microsegundos antes de firmar y persistir: Postgres TIMESTAMPTZ
+        // almacena precisión de microsegundos, por lo que el Instant con nanosecond
+        // no round-trip y el proofHash recalcular por el auditor no coincide.
+        Instant evaluatedAt = Instant.now().truncatedTo(ChronoUnit.MICROS);
         UUID proofId = UUID.randomUUID();
         UUID authUuid = (auth != null) ? auth.getId() : UUID.fromString(authorizationId);
 

@@ -5,6 +5,9 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.ActiveProfiles;
 
+import com.airwallex.finguard.model.Account;
+import com.airwallex.finguard.repository.AccountRepository;
+
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -16,6 +19,8 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+
+import org.junit.jupiter.api.BeforeEach;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -39,6 +44,19 @@ class AuthorizationConcurrencyIT extends AbstractPostgresIntegrationIT {
 
     @Autowired
     private ProofCryptoService cryptoService;
+
+    @Autowired
+    private AccountRepository accountRepository;
+
+    @BeforeEach
+    void ensureSeedAccounts() {
+        if (!accountRepository.existsByAccountId("ACC_USD_001")) {
+            accountRepository.save(new Account("ACC_USD_001", "USD", new BigDecimal("1000000"), "USD Account"));
+        }
+        if (!accountRepository.existsByAccountId("ACC_EUR_002")) {
+            accountRepository.save(new Account("ACC_EUR_002", "EUR", new BigDecimal("1000000"), "EUR Account"));
+        }
+    }
 
     @Autowired
     private java.security.PublicKey testPublicKey;

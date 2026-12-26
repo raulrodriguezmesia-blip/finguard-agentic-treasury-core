@@ -7,6 +7,7 @@ import com.airwallex.finguard.authorization.CanonicalAction;
 import com.airwallex.finguard.authorization.InvalidCanonicalActionException;
 import com.airwallex.finguard.model.Account;
 import com.airwallex.finguard.repository.AccountRepository;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -24,6 +25,11 @@ import java.util.UUID;
  * Tramo C (transacción corta): cerrar a CONFIRMED/FAILED/UNKNOWN.
  * 
  * Ninguna llamada externa ocurre dentro de una transacción de BD.
+ * 
+ * R1: La ejecución financiera está deshabilitada por defecto
+ * (finguard.execution.enabled=false). Cuando está deshabilitada, el gateway
+ * devuelve DISABLED sin crear estado de ejecución ni llamar al proveedor.
+ * El proveedor simulado nunca se presenta como una confirmación financiera real.
  */
 @Service
 public class TreasuryExecutionGateway {
@@ -32,12 +38,18 @@ public class TreasuryExecutionGateway {
     private final ExecutionStateRepository executionStateRepository;
     private final AccountRepository accountRepository;
 
+    // Ejecución financiera deshabilitada por defecto (fail-closed).
+    // Inmutable: se inyecta una sola vez vía constructor (@Value). No existe setter.
+    private final boolean executionEnabled;
+
     public TreasuryExecutionGateway(AuthorizationService authorizationService,
                                     ExecutionStateRepository executionStateRepository,
-                                    AccountRepository accountRepository) {
+                                    AccountRepository accountRepository,
+                                    @Value("${finguard.execution.enabled:false}") boolean executionEnabled) {
         this.authorizationService = authorizationService;
         this.executionStateRepository = executionStateRepository;
         this.accountRepository = accountRepository;
+        this.executionEnabled = executionEnabled;
     }
 
     /**
@@ -71,14 +83,23 @@ public class TreasuryExecutionGateway {
      * Solo acepta un ExecutionTicket válido (proof con ALLOW).
      * 
      * En producción, esto llamaría a AirwallexAPIService.
-     * Aquí se simula para pruebas.
+     * R1: El proveedor simulado nunca devuelve CONFIRMED cuando la ejecución
+     * financiera está deshabilitada. Una respuesta simulada no se presenta
+     * como una confirmación financiera real.
      */
     public ExecutionResult callProvider(String authorizationId, BigDecimal amount,
                                        String sourceCurrency, String targetCurrency) {
+        // R1: Si la ejecución está deshabilitada, el proveedor no está disponible.
+        if (!executionEnabled) {
+            return new ExecutionResult(false, null,
+                "Financial execution is disabled. Provider not available.",
+                ExecutionOutcome.DISABLED);
+        }
+
         // Simulación del proveedor (en producción: AirwallexAPIService.executeFxConversion)
         // Timeout o respuesta ambigua → UNKNOWN en Tramo C
         try {
-            // Simular llamada exitosa
+            // Simular llamada exitosa (solo cuando ejecución está habilitada explícitamente)
             return new ExecutionResult(true, "provider-ref-" + authorizationId, null, ExecutionOutcome.CONFIRMED);
         } catch (Exception e) {
             return new ExecutionResult(false, null, e.getMessage(), ExecutionOutcome.REJECTED);
@@ -110,6 +131,15 @@ public class TreasuryExecutionGateway {
      */
     public ExecutionResult executeFxConversion(String authorizationId, String sourceAccountId,
                                               String targetCurrency, BigDecimal amount) {
+        // R1: Fail-closed. Si la ejecución financiera está deshabilitada,
+        // no se crea estado de ejecución, no se verifica autorización y no
+        // se llama al proveedor. Devuelve DISABLED (HTTP 503).
+        if (!executionEnabled) {
+            return new ExecutionResult(false, null,
+                "Financial execution is disabled. Enable finguard.execution.enabled to allow provider calls.",
+                ExecutionOutcome.DISABLED);
+        }
+
         // Fail-fast: validate amount y targetCurrency ANTES de tocar el repositorio de cuentas,
         // para que entradas inválidas nunca generen interacciones con accountRepository.
         if (amount == null) {
@@ -173,7 +203,7 @@ public class TreasuryExecutionGateway {
         return result;
     }
 
-    public enum ExecutionOutcome { DENIED, CONFIRMED, REJECTED, AMBIGUOUS }
+    public enum ExecutionOutcome { DENIED, CONFIRMED, REJECTED, AMBIGUOUS, DISABLED }
 
     public record ExecutionResult(boolean success, String providerReference, String errorMessage, ExecutionOutcome outcome) {
         public ExecutionResult(boolean success, String providerReference, String errorMessage) {

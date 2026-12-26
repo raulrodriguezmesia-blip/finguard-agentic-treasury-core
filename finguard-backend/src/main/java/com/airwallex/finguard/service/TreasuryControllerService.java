@@ -138,31 +138,16 @@ public class TreasuryControllerService {
                 }
             }
 
-            // 3. Ordenar acciones por prioridad (HIGH > MEDIUM > LOW)
+            // 4. Ordenar acciones por prioridad (HIGH > MEDIUM > LOW)
             recommendedActions.sort(Comparator.comparingInt(TreasuryAction::getPriorityLevel).reversed());
 
-            // 4. Ejecutar acciones en orden de prioridad
-            List<ExecutedAction> executedActions = new ArrayList<>();
-            for (TreasuryAction action : recommendedActions) {
-                try {
-                    ExecutedAction result = executeAction(action, requestId);
-                    if (result.isSuccessful()) {
-                        executedActions.add(result);
-                        log.info("Acción ejecutada: {} para cuenta {}", action.getType(), action.getAccountId());
-                    } else {
-                        log.warn("Acción fallida: {} - {}", action.getType(), result.getMessage());
-                        executedActions.add(result);
-                    }
-                } catch (Exception e) {
-                    log.error("Error ejecutando acción {}: {}", action.getType(), e.getMessage(), e);
-                    executedActions.add(ExecutedAction.failed(action, e.getMessage()));
-                }
-            }
+            // R1: /evaluate es de solo lectura. No ejecuta acciones financieras.
+            // Las acciones se devuelven como recomendaciones; la ejecución
+            // financiera solo ocurre vía TreasuryExecutionGateway (/fx/convert)
+            // con autorización verificada.
+            List<ExecutedAction> executedActions = List.of();
 
-            // 5. Registrar idempotencia
-            idempotencyService.registerRequest(requestId);
-
-            // 6. Construir respuesta
+            // 5. Construir respuesta (sin efectos financieros)
             BigDecimal totalLiquidity = accounts.stream()
                 .map(Account::getAvailableBalance)
                 .reduce(BigDecimal.ZERO, BigDecimal::add);

@@ -126,6 +126,14 @@
             <scope>test</scope>
         </dependency>
 
+        <!-- ArchUnit: arquitectura como prueba (evita reintroducción de bypass) -->
+        <dependency>
+            <groupId>com.tngtech.archunit</groupId>
+            <artifactId>archunit-junit5</artifactId>
+            <version>1.2.1</version>
+            <scope>test</scope>
+        </dependency>
+
         <dependency>
             <groupId>org.junit.jupiter</groupId>
             <artifactId>junit-jupiter</artifactId>
@@ -185,6 +193,7 @@
                     <target>${java.version}</target>
                     <encoding>UTF-8</encoding>
                     <release>${java.version}</release>
+                    <parameters>true</parameters>
                 </configuration>
             </plugin>
 

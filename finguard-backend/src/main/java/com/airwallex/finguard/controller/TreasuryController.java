@@ -10,7 +10,6 @@ import com.airwallex.finguard.model.Transaction;
 import com.airwallex.finguard.service.AccountService;
 import com.airwallex.finguard.service.TreasuryControllerService;
 import com.airwallex.finguard.service.AirwallexAPIService;
-import com.airwallex.finguard.exception.FinGuardException;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -20,7 +19,6 @@ import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
-import java.math.RoundingMode;
 import java.time.Instant;
 import java.util.*;
 import java.util.UUID;
@@ -105,35 +103,36 @@ public class TreasuryController {
         }
 
         if (!result.success()) {
-            HttpStatus status = result.outcome() == TreasuryExecutionGateway.ExecutionOutcome.DENIED
-                ? HttpStatus.FORBIDDEN : HttpStatus.INTERNAL_SERVER_ERROR;
+            HttpStatus status;
+            switch (result.outcome()) {
+                case DENIED:
+                    status = HttpStatus.FORBIDDEN;
+                    break;
+                case DISABLED:
+                    status = HttpStatus.SERVICE_UNAVAILABLE;
+                    break;
+                default:
+                    status = HttpStatus.INTERNAL_SERVER_ERROR;
+            }
             return ResponseEntity.status(status).body(Map.of(
                 "error", result.errorMessage(),
                 "outcome", result.outcome().name()
             ));
         }
 
-        // Si la autorización es ALLOW, proceder con la conversión
-        Account sourceAccount = accountService.getAccountById(sourceAccountId);
-        BigDecimal fxRate = airwallexAPIService.getFxRate(sourceAccount.getCurrency(), targetCurrency);
-
-        if (fxRate == null) {
-            throw FinGuardException.airwallexApiError(
-                "No se pudo obtener tasa FX para " + sourceAccount.getCurrency() + "->" + targetCurrency
-            );
-        }
-
-        BigDecimal convertedAmount = amount.multiply(fxRate).setScale(2, RoundingMode.HALF_UP);
-
-        Map<String, Object> fxResponse = airwallexAPIService.executeFxConversion(
-            requestId != null ? requestId : "fx_" + UUID.randomUUID(),
-            sourceAccount.getCurrency(),
-            targetCurrency,
-            amount,
-            convertedAmount
-        );
-
-        return ResponseEntity.ok(fxResponse);
+        // La ejecución financiera la realiza únicamente TreasuryExecutionGateway.
+        // El controlador no llama al proveedor directamente (sin bypass).
+        // Devuelve el resultado del gateway sin modificar.
+        Map<String, Object> response = new LinkedHashMap<>();
+        response.put("status", "GATEWAY_EXECUTED");
+        response.put("authorizationId", authorizationId);
+        response.put("sourceAccountId", sourceAccountId);
+        response.put("targetCurrency", targetCurrency);
+        response.put("amount", amount);
+        response.put("requestId", requestId);
+        response.put("providerReference", result.providerReference());
+        response.put("outcome", result.outcome().name());
+        return ResponseEntity.ok(response);
     }
 
     /**

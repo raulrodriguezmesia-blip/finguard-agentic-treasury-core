@@ -28,8 +28,16 @@ class TreasuryExecutionGatewayTest {
     private final AuthorizationService authorizationService = mock(AuthorizationService.class);
     private final ExecutionStateRepository executionStateRepository = mock(ExecutionStateRepository.class);
     private final AccountRepository accountRepository = mock(AccountRepository.class);
+
+    // Gateway para validaciones y flujo completo: ejecución HABILITADA explícitamente
+    // (el comportamiento fail-closed por defecto se verifica en el disabledGateway).
     private final TreasuryExecutionGateway gateway =
-        new TreasuryExecutionGateway(authorizationService, executionStateRepository, accountRepository);
+        new TreasuryExecutionGateway(authorizationService, executionStateRepository, accountRepository, true);
+
+    // Gateway deshabilitado por defecto (fail-closed): se usa para verificar
+    // que la ejecución queda bloqueada sin efectos.
+    private final TreasuryExecutionGateway disabledGateway =
+        new TreasuryExecutionGateway(authorizationService, executionStateRepository, accountRepository, false);
 
     // =========================================================================
     // (a) Moneda nula -> DENY, sin llamadas al proveedor ni al servicio de autorización
@@ -107,11 +115,49 @@ class TreasuryExecutionGatewayTest {
     }
 
     // =========================================================================
+    // (e) R1: Gateway deshabilitado (fail-closed) -> DISABLED, sin efectos
+    // =========================================================================
+    @Test
+    void disabledGatewayReturnsDisabledWithZeroInteractions() {
+        TreasuryExecutionGateway.ExecutionResult result = disabledGateway.executeFxConversion(
+            "550e8400-e29b-41d4-a716-446655440000", "acc-1", "EUR", new BigDecimal("100")
+        );
+
+        assertFalse(result.success(), "Disabled execution must not succeed");
+        assertEquals(TreasuryExecutionGateway.ExecutionOutcome.DISABLED, result.outcome(),
+            "Disabled execution must return DISABLED (HTTP 503), never CONFIRMED");
+        assertNull(result.providerReference(), "Disabled execution must not return provider reference");
+        assertNotNull(result.errorMessage(), "Disabled execution must include an explanatory error");
+
+        // Fail-closed: no se verificó autorización, no se tocó el repositorio de cuentas,
+        // no se creó estado de ejecución, no se llamó al proveedor.
+        verifyNoInteractions(authorizationService);
+        verifyNoInteractions(accountRepository);
+        verifyNoInteractions(executionStateRepository);
+    }
+
+    // =========================================================================
+    // (f) R1: callProvider deshabilitado -> DISABLED, nunca CONFIRMED
+    // =========================================================================
+    @Test
+    void disabledCallProviderNeverReturnsConfirmed() {
+        TreasuryExecutionGateway.ExecutionResult result = disabledGateway.callProvider(
+            "550e8400-e29b-41d4-a716-446655440000", BigDecimal.valueOf(100), "USD", "EUR"
+        );
+
+        assertFalse(result.success(), "Disabled callProvider must not succeed");
+        assertEquals(TreasuryExecutionGateway.ExecutionOutcome.DISABLED, result.outcome(),
+            "Disabled callProvider must return DISABLED, never CONFIRMED");
+        assertNull(result.providerReference(), "Disabled callProvider must not return provider reference");
+    }
+
+    // =========================================================================
     // (d) Moneda válida y importe válido -> Tramo A se ejecuta, estado pasa de EXECUTING a CONFIRMED
     // Tramo B está simulado (callProvider siempre devuelve éxito)
     // =========================================================================
     @Test
     void validInputProceedsThroughTramoAAndC_TramoB_Simulated() {
+        // El gateway `gateway` ya está habilitado (ver campo de clase).
         AuthorizationProof allowProof = mock(AuthorizationProof.class);
         when(allowProof.getDecision()).thenReturn(AuthorizationDecision.ALLOW);
         when(authorizationService.verify(any(String.class), any(CanonicalAction.class))).thenReturn(allowProof);
