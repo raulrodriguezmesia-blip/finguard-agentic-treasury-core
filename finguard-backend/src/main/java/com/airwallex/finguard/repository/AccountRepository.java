@@ -21,6 +21,16 @@ public interface AccountRepository extends JpaRepository<Account, Long> {
     boolean existsByAccountId(String accountId);
     List<Account> findByFrozen(boolean frozen);
 
+    // =========================================================================
+    // Tenant-scoped queries (R2). El tenant SIEMPRE proviene del JWT validado
+    // (TenantResolver.requireCurrentTenant()), nunca del request. Una cuenta
+    // con tenant_id NULL (histórica sin asignar) no matchea ninguna consulta.
+    // =========================================================================
+    Optional<Account> findByAccountIdAndTenant(String accountId, String tenant);
+    List<Account> findAllByTenant(String tenant);
+    boolean existsByAccountIdAndTenant(String accountId, String tenant);
+    List<Account> findByCurrencyAndTenant(String currency, String tenant);
+
     /**
      * Bloqueo pesimista (SELECT ... FOR UPDATE) sobre la cuenta para protección TOCTOU.
      * Debe usarse dentro de una transacción @Transactional.

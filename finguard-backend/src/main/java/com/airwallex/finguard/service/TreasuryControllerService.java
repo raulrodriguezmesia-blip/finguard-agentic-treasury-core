@@ -10,6 +10,7 @@ import com.airwallex.finguard.model.Transaction.Direction;
 import com.airwallex.finguard.model.ValidationResult;
 import com.airwallex.finguard.repository.AccountRepository;
 import com.airwallex.finguard.repository.TransactionRepository;
+import com.airwallex.finguard.security.TenantResolver;
 import com.airwallex.finguard.service.security.ZeroHallucinationValidator;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -115,8 +116,11 @@ public class TreasuryControllerService {
         Instant startTime = Instant.now();
 
         try {
-            // 1. Cargar todas las cuentas de tesorería
-            List<Account> accounts = accountRepository.findAll();
+            // 1. Cargar las cuentas de tesorería del tenant autenticado (aislamiento R2).
+            //    El tenant proviene del JWT validado; nunca del request. Las cuentas
+            //    históricas sin tenant (NULL) nunca aparecen (fail-closed).
+            String tenant = TenantResolver.requireCurrentTenant();
+            List<Account> accounts = accountRepository.findAllByTenant(tenant);
             if (accounts.isEmpty()) {
                 return TreasuryEvaluationResponse.builder()
                     .requestId(requestId)

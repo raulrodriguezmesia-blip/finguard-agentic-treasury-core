@@ -37,6 +37,11 @@ finguard:
       # In test profile, an ephemeral key is generated automatically.
       key-id: ${FINGUARD_CRYPTO_KEY_ID:finguard-ed25519-key-1}
       private-key: ${FINGUARD_ED25519_PRIVATE_KEY:}
+  security:
+    jwt:
+      jwk-set-uri: ${FINGUARD_JWK_SET_URI:https://issuer.internal.finguard/.well-known/jwks.json}
+      issuer: ${FINGUARD_JWT_ISSUER:https://issuer.internal.finguard}
+      audience: ${FINGUARD_JWT_AUDIENCE:finguard-treasury-core}
 
 # Application Properties
 server:
@@ -44,7 +49,6 @@ server:
   servlet:
     context-path: /
 
-# Security (to be enhanced)
 management:
   endpoints:
     web:

@@ -15,6 +15,17 @@ airwallex:
   timeout: 1000
   max-retries: 0
 
+finguard:
+  crypto:
+    ed25519:
+      key-id: test-key
+      private-key: ""
+  security:
+    jwt:
+      test-secret: "finguard-test-secret-key-at-least-32-bytes!!"
+      issuer: https://issuer.internal.finguard
+      audience: finguard-treasury-core
+
 logging:
   level:
     com.airwallex.finguard: WARN

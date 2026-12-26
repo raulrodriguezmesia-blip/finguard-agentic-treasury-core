@@ -4,6 +4,8 @@ import com.airwallex.finguard.execution.ExecutionStateRepository;
 import com.airwallex.finguard.execution.TreasuryExecutionGateway;
 import com.airwallex.finguard.model.Account;
 import com.airwallex.finguard.repository.AccountRepository;
+import com.airwallex.finguard.security.test.TestJwtFactory;
+import com.nimbusds.jose.JOSEException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -16,7 +18,6 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
-import org.springframework.transaction.annotation.Transactional;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -30,11 +31,17 @@ import static org.junit.jupiter.api.Assertions.*;
  * R1: HTTP-level tests that disabled financial execution returns HTTP 503 and
  * /evaluate remains read-only. Self-contained Testcontainers PostgreSQL 16 + Flyway.
  * Default finguard.execution.enabled=false (fail-closed).
+ *
+ * R2 update: all HTTP requests now authenticate with a valid HS256 test JWT
+ * (role OPERATOR, tenant tenant-a) because the gateway boundary is
+ * deny-by-default. Seeded accounts belong to the same tenant as the token.
  */
 @Testcontainers
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @ActiveProfiles("test")
 class R1DisabledExecutionAndEvaluateReadOnlyTest {
+
+    private static final String TENANT = "tenant-a";
 
     @Container
     static final PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:16-alpine")
@@ -62,6 +69,16 @@ class R1DisabledExecutionAndEvaluateReadOnlyTest {
     @Autowired
     private ExecutionStateRepository executionStateRepository;
 
+    /**
+     * Cabeceras autenticadas: JWT HS256 válido (perfil test) con rol OPERATOR
+     * y tenant-a. Se usa para todas las peticiones HTTP de este test.
+     */
+    private static HttpHeaders operatorHeaders() throws JOSEException {
+        HttpHeaders headers = new HttpHeaders();
+        headers.set("Authorization", "Bearer " + TestJwtFactory.validJwt(TENANT, "OPERATOR"));
+        return headers;
+    }
+
     @AfterEach
     void cleanUp() {
         executionStateRepository.deleteAll();
@@ -71,13 +88,15 @@ class R1DisabledExecutionAndEvaluateReadOnlyTest {
     /**
      * /evaluate must be read-only: no financial execution, no provider calls,
      * no balance changes, no execution states. Returns recommendations only.
+     * R2: authenticated with valid JWT; account seeded in the same tenant.
      */
     @Test
-    void evaluateIsReadOnlyAndReturnsRecommendations() {
+    void evaluateIsReadOnlyAndReturnsRecommendations() throws JOSEException {
         String accountId = "ACC_R1_EVAL_" + UUID.randomUUID();
-        accountRepository.saveAndFlush(new Account(accountId, "USD", BigDecimal.valueOf(10000), "USD Account"));
+        Account account = new Account(accountId, "USD", BigDecimal.valueOf(10000), "USD Account", TENANT);
+        accountRepository.saveAndFlush(account);
 
-        HttpHeaders headers = new HttpHeaders();
+        HttpHeaders headers = operatorHeaders();
         headers.set("X-Request-ID", UUID.randomUUID().toString());
         HttpEntity<Void> requestEntity = new HttpEntity<>(headers);
 
@@ -103,18 +122,24 @@ class R1DisabledExecutionAndEvaluateReadOnlyTest {
     /**
      * /fx/convert with disabled execution returns HTTP 503 and creates no
      * execution state or financial effects.
+     * R2: authenticated; the source account belongs to the token tenant, so
+     * the tenant pre-check passes and the gateway DISABLED outcome (503) is
+     * reached — preserving R1 semantics under deny-by-default.
      */
     @Test
-    void fxConvertDisabledReturns503AndCreatesNoEffects() {
+    void fxConvertDisabledReturns503AndCreatesNoEffects() throws JOSEException {
         String authorizationId = UUID.randomUUID().toString();
         String accountId = "ACC_R1_DISABLED_" + UUID.randomUUID();
 
-        accountRepository.save(new Account(accountId, "USD", BigDecimal.valueOf(10000), "USD Account"));
+        Account account = new Account(accountId, "USD", BigDecimal.valueOf(10000), "USD Account", TENANT);
+        accountRepository.save(account);
+
+        HttpEntity<Void> requestEntity = new HttpEntity<>(operatorHeaders());
 
         ResponseEntity<String> response = restTemplate.postForEntity(
             "/api/v1/treasury/fx/convert?sourceAccountId=" + accountId
                 + "&targetCurrency=EUR&amount=100&authorizationId=" + authorizationId,
-            null,
+            requestEntity,
             String.class
         );
 
@@ -132,7 +157,7 @@ class R1DisabledExecutionAndEvaluateReadOnlyTest {
 
     /**
      * TreasuryExecutionGateway.callProvider with disabled execution returns
-     * DISABLED, never CONFIRMED.
+     * DISABLED, never CONFIRMED. (No HTTP involved.)
      */
     @Test
     void callProviderDisabledNeverReturnsConfirmed() {
@@ -152,18 +177,22 @@ class R1DisabledExecutionAndEvaluateReadOnlyTest {
     /**
      * /fx/convert without authorization returns 503 (DISABLED, fail-closed before
      * auth check) — never 500, never creates execution state.
+     * R2: authenticated; same-tenant seeded account.
      */
     @Test
-    void fxConvertDeniedOrDisabledNoStateCreated() {
+    void fxConvertDeniedOrDisabledNoStateCreated() throws JOSEException {
         String authorizationId = UUID.randomUUID().toString();
         String accountId = "ACC_R1_DENIED_" + UUID.randomUUID();
 
-        accountRepository.save(new Account(accountId, "USD", BigDecimal.valueOf(10000), "USD Account"));
+        Account account = new Account(accountId, "USD", BigDecimal.valueOf(10000), "USD Account", TENANT);
+        accountRepository.save(account);
+
+        HttpEntity<Void> requestEntity = new HttpEntity<>(operatorHeaders());
 
         ResponseEntity<String> response = restTemplate.postForEntity(
             "/api/v1/treasury/fx/convert?sourceAccountId=" + accountId
                 + "&targetCurrency=EUR&amount=100&authorizationId=" + authorizationId,
-            null,
+            requestEntity,
             String.class
         );
 

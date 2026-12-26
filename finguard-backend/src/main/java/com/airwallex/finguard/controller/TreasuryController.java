@@ -15,6 +15,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import com.airwallex.finguard.model.ToolCallRequest;
 import com.airwallex.finguard.model.ValidationResult;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -54,7 +55,10 @@ public class TreasuryController {
      * Parámetros opcionales para validación de seguridad (track SECURE):
      *   - amount: monto de la tool call
      *   - accountBalance: balance de la cuenta para validación de solvencia
+     * 
+     * RBAC (R2): requiere VIEWER, REQUESTER, APPROVER u OPERATOR.
      */
+    @PreAuthorize("hasAnyRole('VIEWER', 'REQUESTER', 'APPROVER', 'OPERATOR')")
     @PostMapping("/evaluate")
     public ResponseEntity<TreasuryControllerService.TreasuryEvaluationResponse> evaluateTreasury(
             @RequestHeader(value = "X-Request-ID", required = false) String requestId,
@@ -81,7 +85,10 @@ public class TreasuryController {
      * 
      * REQUIERE autorización verificada: la acción no puede ejecutarse
      * sin un ALLOW de AuthorizationService.verify().
+     * 
+     * RBAC (R2): solo OPERATOR puede ejecutar conversión FX (acción financiera).
      */
+    @PreAuthorize("hasRole('OPERATOR')")
     @PostMapping("/fx/convert")
     public ResponseEntity<Map<String, Object>> convertFx(
             @RequestParam String sourceAccountId,
@@ -89,6 +96,17 @@ public class TreasuryController {
             @RequestParam BigDecimal amount,
             @RequestParam String authorizationId,
             @RequestHeader(value = "X-Request-ID", required = false) String requestId) {
+
+        // Pre-check de pertenencia al tenant (R2): la cuenta origen debe
+        // pertenecer al tenant autenticado antes de cualquier ejecución.
+        // accountService.getAccountById es tenant-scoped:
+        // - Cuenta existente del mismo tenant → continúa con el gateway.
+        // - Cuenta inexistente o de otro tenant → FinGuardException.accountNotFound
+        //   → HTTP 404 sin revelar existencia de la cuenta.
+        // La cuenta de destino se identifica por moneda (targetCurrency) y su
+        // pertenencia la valida el gateway al ejecutar; nunca se confía en un
+        // identificador de tenant enviado por el cliente.
+        accountService.getAccountById(sourceAccountId);
 
         // Verificar autorización ANTES de ejecutar (lanza ResponseStatusException si DENY)
         TreasuryExecutionGateway.ExecutionResult result;
@@ -137,7 +155,10 @@ public class TreasuryController {
 
     /**
      * Obtiene todas las cuentas de tesorería.
+     * 
+     * RBAC (R2): solo roles autorizados (VIEWER+).
      */
+    @PreAuthorize("hasAnyRole('VIEWER', 'REQUESTER', 'APPROVER', 'OPERATOR')")
     @GetMapping("/accounts")
     public ResponseEntity<List<Account>> getAllAccounts() {
         return ResponseEntity.ok(accountService.getAllAccounts());
@@ -145,7 +166,10 @@ public class TreasuryController {
 
     /**
      * Obtiene una cuenta por ID.
+     * 
+     * RBAC (R2): solo roles autorizados (VIEWER+).
      */
+    @PreAuthorize("hasAnyRole('VIEWER', 'REQUESTER', 'APPROVER', 'OPERATOR')")
     @GetMapping("/accounts/{accountId}")
     public ResponseEntity<Account> getAccountById(@PathVariable String accountId) {
         return ResponseEntity.ok(accountService.getAccountById(accountId));
@@ -154,7 +178,10 @@ public class TreasuryController {
     /**
      * Crea una nueva cuenta de tesorería.
      * En perfil prod, no puede crear saldo arbitrario.
+     * 
+     * RBAC (R2): solo OPERATOR puede crear cuentas.
      */
+    @PreAuthorize("hasRole('OPERATOR')")
     @PostMapping("/accounts")
     public ResponseEntity<Account> createAccount(
             @RequestParam String accountId,
@@ -167,7 +194,10 @@ public class TreasuryController {
 
     /**
      * Obtiene el balance y posición de liquidez de una cuenta.
+     * 
+     * RBAC (R2): solo roles autorizados (VIEWER+).
      */
+    @PreAuthorize("hasAnyRole('VIEWER', 'REQUESTER', 'APPROVER', 'OPERATOR')")
     @GetMapping("/accounts/{accountId}/balance")
     public ResponseEntity<Map<String, Object>> getAccountBalance(@PathVariable String accountId) {
         Account account = accountService.getAccountById(accountId);
@@ -184,7 +214,10 @@ public class TreasuryController {
 
     /**
      * Obtiene las tasas FX disponibles desde Airwallex.
+     * 
+     * RBAC (R2): solo roles autorizados (VIEWER+).
      */
+    @PreAuthorize("hasAnyRole('VIEWER', 'REQUESTER', 'APPROVER', 'OPERATOR')")
     @GetMapping("/fx/rates")
     public ResponseEntity<Map<String, Object>> getFxRates() {
         Map<String, BigDecimal> rates = airwallexAPIService.getAvailableFxRates();
@@ -197,7 +230,10 @@ public class TreasuryController {
 
     /**
      * Obtiene transacciones recientes.
+     * 
+     * RBAC (R2): solo roles autorizados (VIEWER+).
      */
+    @PreAuthorize("hasAnyRole('VIEWER', 'REQUESTER', 'APPROVER', 'OPERATOR')")
     @GetMapping("/transactions/recent")
     public ResponseEntity<List<Transaction>> getRecentTransactions() {
         return ResponseEntity.ok(List.of());
