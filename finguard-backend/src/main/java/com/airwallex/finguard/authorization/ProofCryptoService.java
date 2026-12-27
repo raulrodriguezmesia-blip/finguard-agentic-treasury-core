@@ -59,7 +59,10 @@ public class ProofCryptoService {
         return String.join("|",
             "v1",
             proofId.toString(),
-            authorizationId.toString(),
+            // Debe coincidir EXACTAMENTE con AuthorizationProofEntity.canonicalPayload(),
+            // que serializa authorizationId NULL como "". Sin esta normalización el
+            // auditor recalcula un hash distinto y la prueba deja de ser verificable.
+            authorizationId != null ? authorizationId.toString() : "",
             actionHash.toLowerCase(),
             decision.name(),
             escapeField(reason),

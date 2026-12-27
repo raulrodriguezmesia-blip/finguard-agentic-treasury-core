@@ -3,6 +3,7 @@ package com.airwallex.finguard.repository;
 import com.airwallex.finguard.model.Account;
 import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.QueryHints;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
@@ -32,13 +33,41 @@ public interface AccountRepository extends JpaRepository<Account, Long> {
     List<Account> findByCurrencyAndTenant(String currency, String tenant);
 
     /**
+     * Bloqueo pesimista (SELECT ... FOR UPDATE) sobre la cuenta ACOTADA AL TENANT.
+     * Usado en la ruta de producción /fx/convert para que la autoridad de saldo
+     * y la reserva sean del tenant autenticado (fase 3, aislamiento R2).
+     * Lock timeout 3000 ms (global, jakarta.persistence.lock.timeout).
+     */
+    @Query("SELECT a FROM Account a WHERE a.accountId = :accountId AND a.tenant = :tenant")
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    Optional<Account> findByAccountIdAndTenantForUpdate(@Param("accountId") String accountId,
+                                                       @Param("tenant") String tenant);
+
+    /**
      * Bloqueo pesimista (SELECT ... FOR UPDATE) sobre la cuenta para protección TOCTOU.
      * Debe usarse dentro de una transacción @Transactional.
-     * Lock timeout configurado vía propiedad JPA jakarta.persistence.lock.timeout.
+     * Lock timeout 3000 ms configurado globalmente (spring.jpa.properties.
+     * jakarta.persistence.lock.timeout, ADR-002).
      */
     @Query("SELECT a FROM Account a WHERE a.accountId = :accountId")
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     Optional<Account> findByAccountIdForUpdate(@Param("accountId") String accountId);
+
+    /**
+     * Débito atómico y condicionado del saldo ACTUAL para el Tramo C CONFIRMED
+     * (ADR-001). Solo decrementa currentBalance (y la caché de availableBalance
+     * por igual) cuando currentBalance >= amount; devuelve el nº de filas
+     * afectadas (0 => sin fondos, se marca UNKNOWN, nunca se confirma a medias).
+     * La reserva (EXECUTING/UNKNOWN) ya está contada en la comprobación del
+     * Tramo A; este débito no la duplica porque el importe se cobra una vez.
+     */
+    @Modifying
+    @Transactional
+    @Query("UPDATE Account a SET a.currentBalance = a.currentBalance - :amount, " +
+           "a.availableBalance = a.availableBalance - :amount " +
+           "WHERE a.accountId = :accountId AND a.currentBalance >= :amount")
+    int debitCurrentBalanceConditional(@Param("accountId") String accountId,
+                                      @Param("amount") BigDecimal amount);
 
     /**
      * Debita (resta) un monto del saldo de una cuenta.
