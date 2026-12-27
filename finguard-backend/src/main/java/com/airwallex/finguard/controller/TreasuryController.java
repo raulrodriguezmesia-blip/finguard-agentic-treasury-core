@@ -13,6 +13,7 @@ import com.airwallex.finguard.service.TreasuryControllerService;
 import com.airwallex.finguard.service.AirwallexAPIService;
 import com.airwallex.finguard.security.TenantResolver;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.annotation.Profile;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import com.airwallex.finguard.model.ToolCallRequest;
@@ -248,6 +249,7 @@ public class TreasuryController {
      * RBAC (R2): solo OPERATOR puede crear cuentas.
      */
     @PreAuthorize("hasRole('OPERATOR')")
+    @Profile("!prod")
     @PostMapping("/accounts")
     public ResponseEntity<Account> createAccount(
             @RequestParam String accountId,

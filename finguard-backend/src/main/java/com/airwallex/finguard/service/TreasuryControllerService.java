@@ -90,7 +90,11 @@ public class TreasuryControllerService {
      * @param accountBalance Account balance (optional, for security validation)
      * @return Resultado completo de decisiones y acciones ejecutadas
      */
-    @Transactional
+    // Not @Transactional: /evaluate es de SOLO LECTURA y no debe envolver
+    // llamadas/salidas externas en una transacción de BD (F2: evitar transacciones
+    // que envuelvan HTTP externo; aquí no hay efectos financieros ni llamadas al
+    // proveedor — las acciones se devuelven como recomendaciones). Las lecturas
+    // se ejecutan en su unidad de trabajo de servidor de aplicaciones.
     public TreasuryEvaluationResponse evaluateTreasury(String requestId,
                                                        BigDecimal amount,
                                                        BigDecimal accountBalance) {
