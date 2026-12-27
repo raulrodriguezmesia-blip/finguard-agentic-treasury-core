@@ -1,8 +1,7 @@
 # ADR-006 — Reconciliación de ejecuciones EXECUTING y atomicidad clave↔efecto (B04 cierre)
 
-- **Estado:** Implementado (reconciliación on-demand + ITs R1–R5) — commit `4e26e39`.
-  El **outbox completo** y la **reconciliación en worker/relay** (vs on-demand) y
-  la atomicidad estricta clave↔Tramo A/C quedan como diseño futuro.
+- **Estado:** Implementado (reconciliación on-demand + worker/relay `ExecutionReconciliationWorker` con ITs R1–R5 y W1–W4) — commits `4e26e39`, `686a3d1`.
+  El **outbox completo** con clave de provider persistida y la atomicidad estricta clave↔Tramo A/C quedan como diseño futuro; el schedule está deshabilitado por defecto (`finguard.reconcile.enabled`) y se invoca manualmente o se habilita para ops.
 - **Alcance:** cerrar B04 de forma exhaustiva: reconciliar ejecuciones
   `EXECUTING` huérfanas (proceso caído) y atomicidad estricta entre la clave de
   idempotencia y los Tramos A/C, sin doble efecto ni claves huérfanas.
