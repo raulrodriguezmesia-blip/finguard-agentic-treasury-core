@@ -7,6 +7,7 @@ import com.airwallex.finguard.model.Account;
 import com.airwallex.finguard.security.test.TestJwtFactory;
 import com.airwallex.finguard.service.AccountService;
 import com.airwallex.finguard.service.AirwallexAPIService;
+import com.airwallex.finguard.service.IdempotencyService;
 import com.airwallex.finguard.service.TreasuryControllerService;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -62,6 +63,9 @@ class TreasuryControllerWebLayerTest {
 
     @MockBean
     private TreasuryExecutionGateway treasuryExecutionGateway;
+
+    @MockBean
+    private IdempotencyService idempotencyService;
 
     private static final String ACCOUNTS_ENDPOINT = "/api/v1/treasury/accounts";
     private static final String EVALUATE_ENDPOINT = "/api/v1/treasury/evaluate";

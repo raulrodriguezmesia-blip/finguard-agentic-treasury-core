@@ -8,8 +8,10 @@ import com.airwallex.finguard.execution.TreasuryExecutionGateway;
 import com.airwallex.finguard.model.Account;
 import com.airwallex.finguard.model.Transaction;
 import com.airwallex.finguard.service.AccountService;
+import com.airwallex.finguard.service.IdempotencyService;
 import com.airwallex.finguard.service.TreasuryControllerService;
 import com.airwallex.finguard.service.AirwallexAPIService;
+import com.airwallex.finguard.security.TenantResolver;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -33,18 +35,21 @@ public class TreasuryController {
     private final AirwallexAPIService airwallexAPIService;
     private final AuthorizationService authorizationService;
     private final TreasuryExecutionGateway executionGateway;
+    private final IdempotencyService idempotencyService;
 
     @Autowired
     public TreasuryController(AccountService accountService,
                               TreasuryControllerService treasuryControllerService,
                               AirwallexAPIService airwallexAPIService,
                               AuthorizationService authorizationService,
-                              TreasuryExecutionGateway executionGateway) {
+                              TreasuryExecutionGateway executionGateway,
+                              IdempotencyService idempotencyService) {
         this.accountService = accountService;
         this.treasuryControllerService = treasuryControllerService;
         this.airwallexAPIService = airwallexAPIService;
         this.authorizationService = authorizationService;
         this.executionGateway = executionGateway;
+        this.idempotencyService = idempotencyService;
     }
 
     /**
@@ -108,6 +113,42 @@ public class TreasuryController {
         // identificador de tenant enviado por el cliente.
         accountService.getAccountById(sourceAccountId);
 
+        // Idempotencia durable (ADR-005/B04): clave = X-Request-ID si viene,
+        // si no, la authorizationId (consumo único). El hash cubre la carga
+        // útil para detectar reuso de clave con payload distinto (CONFLICT).
+        String tenant = TenantResolver.requireCurrentTenant();
+        String idemKey = (requestId != null && !requestId.isBlank())
+            ? requestId
+            : "auth:" + authorizationId;
+        String requestHash = IdempotencyService.sha256Hex(
+            sourceAccountId + "|" + targetCurrency + "|" + amount.toPlainString() + "|" + authorizationId);
+
+        var begin = idempotencyService.begin(tenant, idemKey, requestHash);
+        switch (begin.result()) {
+            case REPLAY -> {
+                // Ejecución previa completada: devolver la respuesta almacenada.
+                return ResponseEntity.ok(Map.of(
+                    "status", "REPLAY",
+                    "requestId", requestId,
+                    "authorizationId", authorizationId,
+                    "cachedResponse", begin.responseBody() == null ? "" : begin.responseBody()
+                ));
+            }
+            case CONFLICT -> {
+                return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of(
+                    "error", "Idempotency key reused with a different payload",
+                    "requestId", requestId
+                ));
+            }
+            case IN_PROGRESS -> {
+                return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of(
+                    "error", "Request in progress (idempotent concurrency)",
+                    "requestId", requestId
+                ));
+            }
+            case STARTED -> { /* continúa la ejecución */ }
+        }
+
         // Verificar autorización ANTES de ejecutar (lanza ResponseStatusException si DENY)
         TreasuryExecutionGateway.ExecutionResult result;
         try {
@@ -115,6 +156,7 @@ public class TreasuryController {
                 authorizationId, sourceAccountId, targetCurrency, amount
             );
         } catch (ResponseStatusException e) {
+            idempotencyService.fail(begin.id());
             return ResponseEntity.status(e.getStatusCode()).body(Map.of(
                 "error", e.getReason()
             ));
@@ -123,20 +165,27 @@ public class TreasuryController {
         if (!result.success()) {
             HttpStatus status;
             switch (result.outcome()) {
-                case DENIED:
-                    status = HttpStatus.FORBIDDEN;
-                    break;
-                case DISABLED:
-                    status = HttpStatus.SERVICE_UNAVAILABLE;
-                    break;
-                default:
-                    status = HttpStatus.INTERNAL_SERVER_ERROR;
+                case DENIED -> status = HttpStatus.FORBIDDEN;
+                case DISABLED -> status = HttpStatus.SERVICE_UNAVAILABLE;
+                default -> status = HttpStatus.INTERNAL_SERVER_ERROR;
+            }
+            // Ambigüedad del proveedor -> UNKNOWN (no re-ejecutar a ciegas);
+            // rechazo explícito -> FAILED.
+            if (result.outcome() == TreasuryExecutionGateway.ExecutionOutcome.AMBIGUOUS) {
+                idempotencyService.markUnknown(begin.id());
+            } else {
+                idempotencyService.fail(begin.id());
             }
             return ResponseEntity.status(status).body(Map.of(
                 "error", result.errorMessage(),
                 "outcome", result.outcome().name()
             ));
         }
+
+        // Ejecución confirmada: persistir la respuesta como COMPLETED (replay).
+        String responseBody = "GATEWAY_EXECUTED|" + authorizationId + "|"
+            + result.providerReference();
+        idempotencyService.complete(begin.id(), responseBody);
 
         // La ejecución financiera la realiza únicamente TreasuryExecutionGateway.
         // El controlador no llama al proveedor directamente (sin bypass).
