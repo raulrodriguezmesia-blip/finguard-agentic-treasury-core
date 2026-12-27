@@ -6,6 +6,8 @@ import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
 import java.math.BigDecimal;
+import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -13,6 +15,15 @@ import java.util.UUID;
 public interface ExecutionStateRepository extends JpaRepository<ExecutionState, UUID> {
     Optional<ExecutionState> findByAuthorizationId(UUID authorizationId);
     Optional<ExecutionState> findByIdempotencyKey(String idempotencyKey);
+
+    /**
+     * Ejecuciones EXECUTING obsoletas (proceso caído / sin cierre), para la
+     * reconciliación del worker (ADR-006). Actualiza updated_at en el cierre.
+     */
+    @Query("SELECT e FROM ExecutionState e WHERE e.status = " +
+           "com.airwallex.finguard.execution.ExecutionState.Status.EXECUTING " +
+           "AND e.updatedAt < :threshold")
+    List<ExecutionState> findStaleExecuting(@Param("threshold") Instant threshold);
 
     /**
      * Reserva autoritativa del ADR-001: suma de importes de execution_state
