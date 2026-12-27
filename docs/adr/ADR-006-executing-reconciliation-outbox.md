@@ -1,7 +1,8 @@
 # ADR-006 — Reconciliación de ejecuciones EXECUTING y atomicidad clave↔efecto (B04 cierre)
 
-- **Estado:** Propuesto (diseño). Implementación pendiente en rama
-  `b04-idempotency-design`.
+- **Estado:** Implementado (reconciliación on-demand + ITs R1–R5) — commit `4e26e39`.
+  El **outbox completo** y la **reconciliación en worker/relay** (vs on-demand) y
+  la atomicidad estricta clave↔Tramo A/C quedan como diseño futuro.
 - **Alcance:** cerrar B04 de forma exhaustiva: reconciliar ejecuciones
   `EXECUTING` huérfanas (proceso caído) y atomicidad estricta entre la clave de
   idempotencia y los Tramos A/C, sin doble efecto ni claves huérfanas.

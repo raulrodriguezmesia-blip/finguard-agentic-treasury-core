@@ -1,7 +1,7 @@
 # B04 — Idempotencia Durable: Informe de Implementación y Verificación
 
 - **Rama:** `b04-idempotency-design` (sobre `9e8e04c`, cierre R3)
-- **Último commit:** `ae73f6d` (reconciliación PROCESSING + T8/T9)
+- **Último commit:** `4e26e39` (reconciliación de ejecuciones EXECUTING + V10 + ITs R1–R5)
 - **Cierre R3 de referencia:** `9e8e04c` (97/97)
 - **Fecha:** 2026-12-27
 - **Alcance:** B04 — idempotencia durable coherente con R3 (atomicidad A/C,
@@ -69,15 +69,20 @@ Todos contra PostgreSQL real (Testcontainers, Flyway V1–V9), en
 | T8 | clave PROCESSING + execution CONFIRMED → reconciliada a COMPLETED con body derivado | ✅ |
 | T9 | clave PROCESSING sin execution → reconcile devuelve null, sigue PROCESSING (sin re-ejecución) | ✅ |
 | T9-HTTP (`/fx/convert`) | mismo X-Request-ID+payload → REPLAY, sin 2º débito, 1 solo CONFIRMED; misma clave+payload distinto → 409 sin débito | ✅ (2/2) |
+| R1 | EXECUTING + provider CONFIRMED → RECONCILED_CONFIRMED + 1 débito | ✅ |
+| R2 | EXECUTING sin confirmación → UNRESOLVED, sigue EXECUTING, sin débito, incidente | ✅ |
+| R3 | EXECUTING + provider FAILED → RECONCILED_FAILED, sin débito | ✅ |
+| R4 | ya CONFIRMED → NOT_EXECUTING, sin 2º débito (idempotente) | ✅ |
+| R5 | tras reconciliar CONFIRMED, Σ EXECUTING/UNKNOWN → 0 y débito aplicado una vez | ✅ |
 
 ## 3. Resultados de verificación (`mvn -B clean verify`, desde limpio)
 
-- **Surefire 72/72**, **Failsafe 36/36** → **108/108 verdes, 0 fallos/errores/omitidos, BUILD SUCCESS**.
+- **Surefire 72/72**, **Failsafe 41/41** → **113/113 verdes, 0 fallos/errores/omitidos, BUILD SUCCESS**.
 - Incluye la regresión R3 (97: `AuthorizationConcurrencyIT` 1, `AuthorizationProofIT` 9,
   `AuthorizationValidityExperimentIT` 5, `R3ConcurrencyIntegrityIT` 7,
   `R3ProductionExecutionPathIT` 3 = 25 Failsafe R3 + 72 Surefire) y los nuevos
   B04/T9 (`B04IdempotencyIT` 9, `R3FxConvertIdempotencyIT` 2 = 11 Failsafe).
-  72 + 36 = 108. (Los 25 R3 Failsafe + 11 B04/T9 = 36 Failsafe.)
+  72 + 41 = 113. (Los 25 R3 Failsafe + 11 B04/T9/reconciling PROCESSING = 36, más los 5 de B04ExecutingReconciliationIT = 41 Failsafe.)
 - El cancel `canceling statement due to lock timeout` en
   `R3ConcurrencyIntegrityIT` es el lock-timeout esperado (manejado, no fallo).
 - Heaps acotados + mock-maker de subclase (mitigen la baja memoria virtual del
@@ -101,12 +106,15 @@ Todos contra PostgreSQL real (Testcontainers, Flyway V1–V9), en
 
 ## 5. Riesgos y restos (para cierre exhaustivo de B04)
 
-1. **Outbox / reconciliación de `EXECUTING`:** el caso de proceso caído con la
-   ejecución en `EXECUTING` y el efecto posiblemente aplicado a medias no está
-   cubierto por un outbox dedicado. `reconcileProcessing` cubre claves
-   PROCESSING con ejecución ya concluida, pero no la reconciliación de una
-   ejecución EXECUTING huérfana ni la atomicidad estricta clave↔Tramo A/C.
-   **Pendiente** (ADR-006 / implementación).
+1. **Outbox / reconciliación de `EXECUTING`:** implementado
+   `ExecutionReconciliationService` (ADR-006) + `reconcileProcessing` para claves
+   PROCESSING, con ITs R1–R5 y migración V10 (incidentes
+   `EXECUTING_RECONCILED`/`EXECUTING_UNRESOLVED`). El caso de proceso caído con
+   ejecución EXECUTING **sin confirmación del proveedor** queda en EXECUTING y
+   escala (incidente `EXECUTING_UNRESOLVED`) **sin debitar ni re-ejecutar**
+   (conservador). La **atomicidad estricta clave↔Tramo A/C vía outbox** y la
+   reconciliación automática de EXECUTING en un worker/relay (vs. on-demand) son
+   los restos de diseño (ADR-006).
 2. **Atomicidad estricta clave↔Tramo A/C:** el `begin/complete` del controller
    ancla el ciclo de vida, pero el efecto es multi-tramo (provider fuera de BD);
    la atomicidad transaccional estricta requiere outbox/patró de reintento
@@ -130,13 +138,15 @@ Todos contra PostgreSQL real (Testcontainers, Flyway V1–V9), en
 
 ## 6. Veredicto
 
-**B04 implementación y verificación (al commit `ae73f6d`): FUNCIONAL Y VERIFICADO
+**B04 implementación y verificación (al commit `4e26e39`): FUNCIONAL Y VERIFICADO
 para lo cubierto** — idempotencia durable (T1–T7), wiring `/fx/convert` con
-replay/conflicto/concurrencia (T9-HTTP 2/2) y reconciliación de `PROCESSING`
-(T8/T9), con regresión R3 intacta y **108/108 verdes en `clean verify` desde
+replay/conflicto/concurrencia (T9-HTTP 2/2), reconciliación de `PROCESSING`
+(T8/T9) **y reconciliación de ejecuciones EXECUTING (R1–R5, incl. V10)**, con
+regresión R3 intacta y **113/113 verdes en `clean verify` desde limpio**.
 limpio**.
 
-**PENDIENTE para cierre exhaustivo:** outbox/reconciliación de `EXECUTING` y
-atomicidad estricta clave↔Tramo A/C (ADR-006), test T8 `/evaluate` (o su
-exclusión documentada) y el informe de este documento comiteado. B04 no se
+**PENDIENTE para cierre exhaustivo:** implementar la reconciliación de EXECUTING
+en worker/relay (vs on-demand) y el outbox/atomicidad estricta clave↔Tramo A/C
+(ADR-006), el test T8 `/evaluate` (o su exclusión documentada por ser read-only) y
+la higiene de sobrecargas de compatibilidad. B04 no se
 declara "cerrado definitivo" hasta esos puntos.
