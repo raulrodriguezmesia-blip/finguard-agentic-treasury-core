@@ -236,7 +236,13 @@ public class TreasuryControllerService {
      * Ejecuta una acción de tesorería individual.
      */
     private ExecutedAction executeAction(TreasuryAction action, String parentRequestId) {
-        String actionRequestId = parentRequestId + "_" + action.getType().name() + "_" + UUID.randomUUID();
+        // ID de sub-acción DETERMINISTICO (ADR-005/B04): el mismo request padre
+        // reintentado debe reutilizar la MISMA identidad de sub-accion, para que
+        // la idempotencia se sostenga entre reintentos. Antes se usaba
+        // UUID.randomUUID(), que rompia la idempotencia en el reintento.
+        String actionRequestId = parentRequestId + "_"
+                + action.getType().name() + "_"
+                + IdempotencyService.sha256Hex(parentRequestId + "|" + action.getType().name());
 
         try {
             switch (action.getType()) {
