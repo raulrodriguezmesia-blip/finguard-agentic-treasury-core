@@ -1,5 +1,7 @@
 package com.airwallex.finguard.service;
 
+import com.airwallex.finguard.execution.ExecutionState;
+import com.airwallex.finguard.execution.ExecutionStateRepository;
 import com.airwallex.finguard.model.IdempotencyKey;
 import com.airwallex.finguard.repository.IdempotencyKeyRepository;
 import org.slf4j.Logger;
@@ -47,9 +49,12 @@ public class IdempotencyService {
     public record BeginOutcome(BeginResult result, UUID id, String responseBody, String existingHash) {}
 
     private final IdempotencyKeyRepository repository;
+    private final ExecutionStateRepository executionStateRepository;
 
-    public IdempotencyService(IdempotencyKeyRepository repository) {
+    public IdempotencyService(IdempotencyKeyRepository repository,
+                              ExecutionStateRepository executionStateRepository) {
         this.repository = repository;
+        this.executionStateRepository = executionStateRepository;
     }
 
     /**
@@ -130,6 +135,60 @@ public class IdempotencyService {
         }
         int updated = repository.markUnknownProcessing(id);
         return updated == 1;
+    }
+
+    /**
+     * Reconciliación para reintentos tras reinicio/proceso caído (ADR-005/B04):
+     * si la clave sigue PROCESSING y la autorización ya tiene un execution_state
+     * concluido (CONFIRMED/FAILED/UNKNOWN), se completa la clave de forma
+     * coherente (COMPLETED con body derivado, o FAILED/UNKNOWN) y devuelve el
+     * cuerpo para REPLAY. Si no hay execution_state o sigue EXECUTING, devuelve
+     * null (sigue en curso; NO re-ejecutar a ciegas).
+     *
+     * El vínculo es execution_state.idempotency_key == authorizationId (R3) y/o
+     * la autorización consumida; no requiere columna nueva en idempotency_keys.
+     */
+    @Transactional
+    public String reconcileProcessing(String tenant, String key, UUID authorizationId) {
+        if (tenant == null || key == null || authorizationId == null) {
+            return null;
+        }
+        IdempotencyKey rec = repository.findByTenantIdAndIdempotencyKey(tenant, key).orElse(null);
+        if (rec == null || !"PROCESSING".equals(rec.getStatus())) {
+            // Ya no es PROCESSING: nada que reconciliar (COMPLETED/FAILED/UNKNOWN).
+            return null;
+        }
+        Optional<ExecutionState> stateOpt = executionStateRepository.findByAuthorizationId(authorizationId);
+        if (stateOpt.isEmpty()) {
+            return null; // aún sin ejecutar o en curso
+        }
+        ExecutionState state = stateOpt.get();
+        String derived;
+        String newStatus;
+        switch (state.getStatus()) {
+            case CONFIRMED -> {
+                derived = "GATEWAY_EXECUTED|" + authorizationId + "|" + state.getProviderResponse();
+                newStatus = "COMPLETED";
+            }
+            case FAILED -> {
+                derived = "FAILED|" + authorizationId + "|" + state.getErrorMessage();
+                newStatus = "FAILED";
+            }
+            case UNKNOWN -> {
+                derived = "UNKNOWN|" + authorizationId + "|" + state.getErrorMessage();
+                newStatus = "UNKNOWN";
+            }
+            default -> {
+                return null; // EXECUTING: aún en curso
+            }
+        }
+        // Transición condicional: solo si sigue PROCESSING (evitar sobrescritura).
+        int updated = switch (newStatus) {
+            case "COMPLETED" -> repository.completeProcessing(rec.getId(), derived);
+            case "FAILED" -> repository.failProcessing(rec.getId());
+            default -> repository.markUnknownProcessing(rec.getId());
+        };
+        return updated == 1 ? derived : null;
     }
 
     public int getRegisteredCount() {

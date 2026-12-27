@@ -1,5 +1,7 @@
 package com.airwallex.finguard.authorization;
 
+import com.airwallex.finguard.execution.ExecutionState;
+import com.airwallex.finguard.execution.ExecutionStateRepository;
 import com.airwallex.finguard.model.IdempotencyKey;
 import com.airwallex.finguard.repository.IdempotencyKeyRepository;
 import com.airwallex.finguard.service.IdempotencyService;
@@ -12,6 +14,7 @@ import org.springframework.test.context.ActiveProfiles;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -42,6 +45,8 @@ class B04IdempotencyIT extends AbstractPostgresIntegrationIT {
 
     @Autowired private IdempotencyKeyRepository repository;
     @Autowired private IdempotencyService idempotencyService;
+    @Autowired private ExecutionStateRepository executionStateRepository;
+    @Autowired private com.airwallex.finguard.authorization.AuthorizationService authorizationService;
     @Autowired private JdbcTemplate jdbcTemplate;
 
     private static final String TENANT = "tenant-b04";
@@ -126,7 +131,7 @@ class B04IdempotencyIT extends AbstractPostgresIntegrationIT {
     @Test
     void t4_concurrentTwoInstances_exactlyOneStarted() throws Exception {
         // Dos "instancias" = dos servicios (misma BD, mismos datos).
-        IdempotencyService instance2 = new IdempotencyService(repository);
+        IdempotencyService instance2 = new IdempotencyService(repository, executionStateRepository);
 
         int threads = 12;
         ExecutorService pool = Executors.newFixedThreadPool(threads);
@@ -164,7 +169,7 @@ class B04IdempotencyIT extends AbstractPostgresIntegrationIT {
         assertTrue(idempotencyService.complete(first.id(), "RESPONSE-A"));
 
         // Simula reinicio: un NUEVO servicio sobre la misma BD.
-        IdempotencyService afterRestart = new IdempotencyService(repository);
+        IdempotencyService afterRestart = new IdempotencyService(repository, executionStateRepository);
         var replay = afterRestart.begin(TENANT, KEY, hash("payload-A"));
         assertEquals(IdempotencyService.BeginResult.REPLAY, replay.result());
         assertEquals("RESPONSE-A", replay.responseBody());
@@ -199,5 +204,48 @@ class B04IdempotencyIT extends AbstractPostgresIntegrationIT {
         // UNKNOWN permitido por V9; no es COMPLETED.
         var row = repository.findByTenantIdAndIdempotencyKey(TENANT, "req-unknown").orElseThrow();
         assertEquals("UNKNOWN", row.getStatus());
+    }
+
+    @Test
+    void t8_reconcileProcessing_completedExecution_marksKeyCompleted() {
+        // Clave en PROCESSING (simula caída antes de completar) con execution_state
+        // CONFIRMED ligado por authorizationId -> reconcile debe COMPLETAR la clave.
+        // Necesitamos una autorización real (FK execution_state -> authorizations).
+        com.airwallex.finguard.authorization.Authorization auth =
+            authorizationService.createAuthorization(
+                new com.airwallex.finguard.authorization.CanonicalAction(
+                    "CONVERT_FX", "acc-x", null, new java.math.BigDecimal("1.00"), "USD", "EUR"),
+                "v1", java.time.Instant.now().plus(24, java.time.temporal.ChronoUnit.HOURS));
+        UUID authId = UUID.fromString(auth.getAuthorizationId());
+
+        ExecutionState confirmed = new ExecutionState(authId, "a".repeat(64), authId.toString());
+        confirmed.confirm("provider-ref-xyz");
+        executionStateRepository.save(confirmed);
+
+        var begin = idempotencyService.begin(TENANT, "req-recon-1", hash("p"));
+        assertEquals(IdempotencyService.BeginResult.STARTED, begin.result());
+
+        String reconciled = idempotencyService.reconcileProcessing(
+            TENANT, "req-recon-1", authId);
+        assertNotNull(reconciled, "debe reconciliar y devolver el body derivado");
+        assertTrue(reconciled.contains("GATEWAY_EXECUTED"), reconciled);
+
+        var row = repository.findByTenantIdAndIdempotencyKey(TENANT, "req-recon-1").orElseThrow();
+        assertEquals("COMPLETED", row.getStatus(), "la clave debe pasar a COMPLETED");
+    }
+
+    @Test
+    void t9_reconcileProcessing_noExecution_returnsNull_noReexecute() {
+        // Clave PROCESSING sin execution_state -> reconcile devuelve null (sigue en
+        // curso); NO debe re-ejecutar ni completar la clave.
+        var begin = idempotencyService.begin(TENANT, "req-recon-2", hash("p"));
+        assertEquals(IdempotencyService.BeginResult.STARTED, begin.result());
+
+        String reconciled = idempotencyService.reconcileProcessing(
+            TENANT, "req-recon-2", UUID.randomUUID());
+        assertNull(reconciled, "sin execution_state no debe reconciliar");
+
+        var row = repository.findByTenantIdAndIdempotencyKey(TENANT, "req-recon-2").orElseThrow();
+        assertEquals("PROCESSING", row.getStatus(), "la clave sigue PROCESSING (no re-ejecutada)");
     }
 }

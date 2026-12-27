@@ -141,6 +141,23 @@ public class TreasuryController {
                 ));
             }
             case IN_PROGRESS -> {
+                // Reintento tras posible caída: intentar reconciliar con el
+                // execution_state de la autorización antes de denegar (B04).
+                String reconciled = null;
+                try {
+                    reconciled = idempotencyService.reconcileProcessing(
+                        tenant, idemKey, UUID.fromString(authorizationId));
+                } catch (IllegalArgumentException notUuid) {
+                    reconciled = null; // authorizationId inválido -> no reconciliar
+                }
+                if (reconciled != null) {
+                    return ResponseEntity.ok(Map.of(
+                        "status", "REPLAY",
+                        "requestId", requestId,
+                        "authorizationId", authorizationId,
+                        "cachedResponse", reconciled
+                    ));
+                }
                 return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of(
                     "error", "Request in progress (idempotent concurrency)",
                     "requestId", requestId
