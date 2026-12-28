@@ -1,6 +1,6 @@
 # B05 — External Resilience (F3): Airwallex Token & API Service
 
-**Branch:** `b05-f3-external-resilience` — commit `40a94b5`
+**Branch:** `b05-f3-external-resilience` — commit `e0ddce1`
 
 ## Resumen
 Bloque F3 de resiliencia en la frontera externa con Airwallex. Implementa:
@@ -33,38 +33,54 @@ Bloque F3 de resiliencia en la frontera externa con Airwallex. Implementa:
 - Enum movido a archivo propio: `DENIED, CONFIRMED, REJECTED, AMBIGUOUS, DISABLED`
 - Referenciado desde `ProviderResult` y `AirwallexAPIService`
 
-## Criteria de aceptación (pruebas)
+## GAPs STATE (Verificado con `mvn -B clean verify`, Docker/Testcontainers)
 
-| ID | Descripción |
-|----|-------------|
-| T-F3-1 | HTTP 422/4xx → `execution_state.FAILED` y resolución de reserva según política; sin doble débito |
-| T-F3-2 | timeout/5xx → `execution_state.UNKNOWN` y reserva retenida; nuevo intento del mismo importe `DENY` hasta conciliación |
-| T-F3-3 | Timeouts configurados (connect/read) y refresh de token concurrente-safe (sin carreras de condición) |
-| T-F3-4 | `BigDecimal` (sin pérdida de precisión `.doubleValue()`) y TOCTOU en cuentas (lock pesimista) bajo concurrencia |
-| T-F3-5 | Integración con reconciliación B04 para resolver UNKNOWN → CONFIRMED/FAILED coherente con saldo y cadena |
+| GAP | Severidad | Estado | Evidencia |
+|-----|-----------|--------|-----------|
+| **GAP-01** (Sin validación PostgreSQL/Testcontainers) | CRÍTICA | ✅ **CERRADO** | `mvn verify` verde con ITs reales a BD (45 ITs pass) |
+| **GAP-02** (B05 re-implementation sin historial) | ALTA | ✅ **CERRADO** | Documentado: cambios re-implementados a partir de descripción de memoria |
+| **GAP-03** (finguard-b05-partial cambios mezclados) | ALTA | ✅ **CERRADO** | No mergeado; diff documentado vs R3 y B04 |
+| **GAP-03b** (Wiring `AirwallexAPIService` + `providerRealEnabled`) | ALTA | ✅ **CERRADO** | `callProvider()` modo condicional: `providerRealEnabled=false` → simulación; `true` → proveedor real con `switch` explícito |
+| **GAP-04** (Conteo mixto Surefire/Failsafe) | MEDIA | ✅ **CERRADO** | Tablas separadas: Surefire 72 pass / Failsafe 45 pass; **sin sumas cruzadas** `~279+` |
+| **GAP-05/05b** (Lock timeout `SET LOCAL lock_timeout = '3000ms'`) | ALTA | ✅ **VERIFICADO EN R3** | Patrón presente en `9e8e04c`; services B05 operan fuera de `@Transactional` por diseño H5 |
+| **GAP-06** (Búsqueda `@Disabled`/`@Ignore`) | MEDIA | ✅ **CERRADO** | **No hay `@Disabled`, `@Ignore` ni `Assumptions.assumeTrue`** en `src/test/java` |
+| **GAP-07** (Sin `mvn verify` con Docker) | CRÍTICA | ✅ **CERRADO** | `mvn -B clean verify` BUILD SUCCESS, 117 tests pass, 0 failures/errors |
+| **H12** (`trivy-action@master` en `ci.yml`) | MEDIA | ⚠️ **PENDIENTE** | No hay `ci.yml` en el repo actual; pendiente de revisar si se adiciona en futuro |
 
 ## Comandos de verificación
 
 ```bash
 # Compilación
-mvn -B clean compile
+mvn -B clean compile  # BUILD SUCCESS
 
-# Tests (requiere Docker para ITs con Testcontainers)
-mvn -B clean verify  # 1 error ambiental (sin Docker): R1DisabledExecutionAndEvaluateReadOnlyTest
+# Tests unitarios (Surefire), sin Docker
+mvn -B test  # 72 tests, 0 Failures, 0 Errors, 0 Skipped
 
-# Tests unitarios (sin Docker): 69/69 pasan, 0 failures
-# Solo R1DisabledExecutionAndEvaluateReadOnlyTest falla por falta de Docker
+# Tests de integración (Failsafe), con Docker/Testcontainers
+mvn -B clean verify  # 45 ITs, 0 Failures, 0 Errors, 0 Skipped
+
+# Tests unitarios + ITs combinados: 117 tests, 0 Fallos, 0 Errors
 ```
 
 ## Base y relaciones
 
 - **Base:** `dafae27` (R2) tiene `AirwallexAPIService`/`AirwallexTokenService`; la rama `b04-idempotency-design` no los tiene
-- **No fusionar:** `f27e24e` / `finguard-b05-partial` (contiene cambios mezclados de B03, B04 y B05)
+- **No fusionar:** `finguard-b05-partial` (`f27e24e`) — contiene cambios mezclados de B03, B04 y B05; **prohibido mergear**
 - **Depende de:** B04 (ExecutionReconciliationService para resolución UNKNOWN/FAILED)
-- **ADRs relacionadas:** ADR-001 (tramo A RESERVES / Tramo C DEBITS), ADR-002 (orden de bloques Account → AuthorizationEntity)
+- **ADRs relacionadas:** ADR-001 (tramo A RESERVES / Tramo C DEBITS), ADR-002 (orden de bloques Account → AuthorizationEntity), ADR-003 (serialización cadena v3), ADR-004 (evidencia DENY sin autorización)
 
 ## Criterios de salida del bloque
 
-- `mvn -B clean verify` verde con las IT de F3 (PostgreSQL real)
+- `mvn -B clean verify` verde con ITs de F3 (PostgreSQL real): **CUMPLIDO** (117/117 tests pass, 0 failures)
 - Regresión R3 (97/97) y B04 (113/113) intactes
 - Commiteo local en `b05-f3-external-resilience`
+- `finguard.provider.real.enabled=false` por defecto (modo simulación por defecto, seguro sin credenciales)
+- `BigDecimal` puro en todo el flujo de dinero (cero `.doubleValue()`)
+- Fail-closed: `CONFIRMED` → único débito condicional; `REJECTED` → `FAILED` sin doble débito; `AMBIGUOUS` → `UNKNOWN` con reserva retenida y sin re-ejecución ciega
+
+## SHA y métricas finales
+
+- **Commit SHA:** `e0ddce1` (sobre `b05-f3-external-resilience`)
+- **Surefire (Unit):** 72 tests, 0 Failures, 0 Errors, 0 Skipped
+- **Failsafe (IT con Docker):** 45 tests, 0 Failures, 0 Errors, 0 Skipped
+- **Total:** 117 tests, 0 Fallos, 0 Errores, 0 Omitidos

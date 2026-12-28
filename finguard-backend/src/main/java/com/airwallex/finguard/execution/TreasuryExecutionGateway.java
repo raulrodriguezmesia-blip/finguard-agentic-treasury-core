@@ -13,7 +13,8 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
-
+import com.airwallex.finguard.service.AirwallexAPIService;
+import com.airwallex.finguard.service.ProviderResult;
 import java.math.BigDecimal;
 import java.util.Currency;
 import java.util.UUID;
@@ -55,13 +56,21 @@ public class TreasuryExecutionGateway {
     private final TransactionTemplate tramoATemplate;
     private final TransactionTemplate tramoCTemplate;
 
+    // Servicio y configuración del proveedor real (opcional, null por defecto).
+    private final AirwallexAPIService airwallexAPIService;
+
+    // Bandera: modo proveedor real (default false = simulación).
+    private final boolean providerRealEnabled;
+
     // Ejecución financiera deshabilitada por defecto (fail-closed).
     private final boolean executionEnabled;
 
     /**
      * Constructor de producción (Spring, @Autowired). Tramo A/C con TransactionTemplate
      * y Tramo C delegado en ExecutionClosureService (bean separado -> proxy real).
+     * Inyección opcional de AirwallexAPIService y flag providerRealEnabled.
      * Si transactionManager o executionClosureService son null (puente), modo directo.
+     * Si airwallexAPIService es null o providerRealEnabled es false, se usa modo simulado.
      */
     @Autowired
     public TreasuryExecutionGateway(AuthorizationService authorizationService,
@@ -69,27 +78,32 @@ public class TreasuryExecutionGateway {
                                    AccountRepository accountRepository,
                                    ExecutionClosureService executionClosureService,
                                    PlatformTransactionManager transactionManager,
-                                   @Value("${finguard.execution.enabled:false}") boolean executionEnabled) {
+                                   AirwallexAPIService airwallexAPIService,
+                                   @Value("${finguard.execution.enabled:false}") boolean executionEnabled,
+                                   @Value("${finguard.provider.real.enabled:false}") boolean providerRealEnabled) {
         this.authorizationService = authorizationService;
         this.executionStateRepository = executionStateRepository;
         this.accountRepository = accountRepository;
         this.executionClosureService = executionClosureService;
+        this.airwallexAPIService = airwallexAPIService;
+        this.providerRealEnabled = providerRealEnabled;
+        this.executionEnabled = executionEnabled;
         boolean transactional = transactionManager != null && executionClosureService != null;
         this.tramoATemplate = transactional ? new TransactionTemplate(transactionManager) : null;
         this.tramoCTemplate = transactional ? new TransactionTemplate(transactionManager) : null;
-        this.executionEnabled = executionEnabled;
     }
 
     /**
      * Constructor de compatibilidad (puente de pruebas unitarias sin Spring).
      * Sin transacciones (tm/closure null): usa la lógica directa histórica para
      * no romper los mocks de repositorio. NO usar en producción.
+     * Passa null a los nuevos beans y usa defaults para los flags.
      */
     public TreasuryExecutionGateway(AuthorizationService authorizationService,
                                     ExecutionStateRepository executionStateRepository,
                                     AccountRepository accountRepository,
                                     @Value("${finguard.execution.enabled:false}") boolean executionEnabled) {
-        this(authorizationService, executionStateRepository, accountRepository, null, null, executionEnabled);
+        this(authorizationService, executionStateRepository, accountRepository, null, null, null, executionEnabled, false);
     }
 
     private boolean isTransactionalMode() {
@@ -126,22 +140,45 @@ public class TreasuryExecutionGateway {
         return proof;
     }
 
-    /**
+/**
      * Tramo B: Llamar al proveedor (fuera de transacción). Solo con ALLOW.
-     * En producción llamaría a AirwallexAPIService.executeFxConversion.
+     * Si {@code providerRealEnabled} y hay {@code AirwallexAPIService} configurado,
+     * invoca al proveedor real con clasificación estricta ProviderResult/ExecutionOutcome;
+     * en modo simulado (default) retorna CONFIRMED sin llamar al proveedor.
      * R1: El proveedor simulado nunca devuelve CONFIRMED con ejecución deshabilitada.
      */
     public ExecutionResult callProvider(String authorizationId, BigDecimal amount,
-                                       String sourceCurrency, String targetCurrency) {
+                                        String sourceCurrency, String targetCurrency) {
         if (!executionEnabled) {
             return new ExecutionResult(false, null,
                 "Financial execution is disabled. Provider not available.",
                 ExecutionOutcome.DISABLED);
         }
-        try {
+        // Modo simulado (default): comportamiento histórico sin llamar al proveedor.
+        if (!providerRealEnabled || airwallexAPIService == null) {
             return new ExecutionResult(true, "provider-ref-" + authorizationId, null, ExecutionOutcome.CONFIRMED);
+        }
+        // Modo proveedor real: invocar AirwallexAPIService fuera de transacción BD (H5).
+        try {
+            ProviderResult result = airwallexAPIService.executeFxConversionResult(
+                authorizationId, sourceCurrency, targetCurrency, amount, amount);
+            // Mapeo estricco ProviderResult → ExecutionOutcome con switch explícito
+            return new ExecutionResult(
+                result.success(),
+                result.referenceId() != null ? "provider-" + result.referenceId() : "provider-ref-" + authorizationId,
+                result.errorMessage(),
+                switch (result.outcome()) {
+                    case CONFIRMED -> ExecutionOutcome.CONFIRMED;
+                    case REJECTED -> ExecutionOutcome.REJECTED;
+                    case AMBIGUOUS -> ExecutionOutcome.AMBIGUOUS;
+                    case DENIED -> ExecutionOutcome.DENIED;
+                    case DISABLED -> ExecutionOutcome.DISABLED;
+                    default -> ExecutionOutcome.AMBIGUOUS;
+                }
+            );
         } catch (Exception e) {
-            return new ExecutionResult(false, null, e.getMessage(), ExecutionOutcome.REJECTED);
+            // Error de I/O / timeout al llamar al proveedor → AMBIGUOUS, reserva retenida
+            return new ExecutionResult(false, null, e.getMessage(), ExecutionOutcome.AMBIGUOUS);
         }
     }
 
@@ -272,7 +309,7 @@ public class TreasuryExecutionGateway {
 
     public record ExecutionResult(boolean success, String providerReference, String errorMessage, ExecutionOutcome outcome) {
         public ExecutionResult(boolean success, String providerReference, String errorMessage) {
-            this(success, providerReference, errorMessage, null);
+            this(success, providerReference, errorMessage, ExecutionOutcome.DENIED);
         }
     }
 }
