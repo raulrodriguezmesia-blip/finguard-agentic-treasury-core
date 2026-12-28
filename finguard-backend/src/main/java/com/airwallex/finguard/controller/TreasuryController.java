@@ -53,172 +53,180 @@ public class TreasuryController {
         this.idempotencyService = idempotencyService;
     }
 
-    /**
-     * Endpoint principal para el agente MCP/EROS.
-     * Evalúa todas las posiciones de tesorería y ejecuta decisiones deterministas.
-     * 
-     * Header: X-Request-ID: identificador único para idempotencia
-     * Parámetros opcionales para validación de seguridad (track SECURE):
-     *   - amount: monto de la tool call
-     *   - accountBalance: balance de la cuenta para validación de solvencia
-     * 
-     * RBAC (R2): requiere VIEWER, REQUESTER, APPROVER u OPERATOR.
-     */
-    @PreAuthorize("hasAnyRole('VIEWER', 'REQUESTER', 'APPROVER', 'OPERATOR')")
-    @PostMapping("/evaluate")
-    public ResponseEntity<TreasuryControllerService.TreasuryEvaluationResponse> evaluateTreasury(
-            @RequestHeader(value = "X-Request-ID", required = false) String requestId,
-            @RequestParam(value = "amount", required = false) BigDecimal amount,
-            @RequestParam(value = "accountBalance", required = false) BigDecimal accountBalance) {
+/**
+ * Endpoint de propuesta (solo lectura, sin efectos financieros).
+ * Tramo A atómico: verify() + consume + reserva EXECUTING en 1 sola tx.
+ * Solo propone decisiones; ninguna llamada al proveedor, sin débito, sin creación de estado
+ * en ejecución_state ni en accounts (salvo que el tenant ya exista).
+ * RBAC (R2): PROPOSER/REQUESTER pueden proposal; APPROVER/EXECUTOR/OPERATOR pueden
+ * aprobar y/o ejecutar después.
+ * Estado obligatorio: AUTHORIZED (nunca REQUESTED como ALLOW).
+ * Errores: 400/401/403/404/409 sin filtrar ex.getMessage().
+ */
+@PreAuthorize("hasAnyRole('PROPOSER', 'REQUESTER')")
+@PostMapping("/evaluate")
+public ResponseEntity<TreasuryControllerService.TreasuryEvaluationResponse> evaluateTreasury(
+        @RequestHeader(value = "X-Request-ID", required = false) String requestId,
+        @RequestParam(value = "amount", required = false) BigDecimal amount,
+        @RequestParam(value = "accountBalance", required = false) BigDecimal accountBalance) {
 
-        String effectiveRequestId = (requestId != null && !requestId.isEmpty())
-            ? requestId
-            : "eval_" + UUID.randomUUID();
+    String effectiveRequestId = (requestId != null && !requestId.isEmpty())
+        ? requestId
+        : "eval_" + UUID.randomUUID();
 
-        TreasuryControllerService.TreasuryEvaluationResponse response =
-            treasuryControllerService.evaluateTreasury(effectiveRequestId, amount, accountBalance);
+    TreasuryControllerService.TreasuryEvaluationResponse response =
+        treasuryControllerService.evaluateTreasury(effectiveRequestId, amount, accountBalance);
 
-        // Si la validación de seguridad falló, retornar 400 con executionProof
-        if (response.getExecutionProof() != null && response.getExecutionProof().isGuardrailTriggered()) {
-            return ResponseEntity.badRequest().body(response);
-        }
-
-        return ResponseEntity.ok(response);
+    // Si la validación de seguridad falló, retornar 400 con executionProof
+    if (response.getExecutionProof() != null && response.getExecutionProof().isGuardrailTriggered()) {
+        return ResponseEntity.badRequest().body(response);
     }
 
-    /**
-     * Ejecuta una conversión FX vía Airwallex API.
-     * 
-     * REQUIERE autorización verificada: la acción no puede ejecutarse
-     * sin un ALLOW de AuthorizationService.verify().
-     * 
-     * RBAC (R2): solo OPERATOR puede ejecutar conversión FX (acción financiera).
-     */
-    @PreAuthorize("hasRole('OPERATOR')")
-    @PostMapping("/fx/convert")
-    public ResponseEntity<Map<String, Object>> convertFx(
-            @RequestParam String sourceAccountId,
-            @RequestParam String targetCurrency,
-            @RequestParam BigDecimal amount,
-            @RequestParam String authorizationId,
-            @RequestHeader(value = "X-Request-ID", required = false) String requestId) {
+    return ResponseEntity.ok(response);
+}
 
-        // Pre-check de pertenencia al tenant (R2): la cuenta origen debe
-        // pertenecer al tenant autenticado antes de cualquier ejecución.
-        // accountService.getAccountById es tenant-scoped:
-        // - Cuenta existente del mismo tenant → continúa con el gateway.
-        // - Cuenta inexistente o de otro tenant → FinGuardException.accountNotFound
-        //   → HTTP 404 sin revelar existencia de la cuenta.
-        // La cuenta de destino se identifica por moneda (targetCurrency) y su
-        // pertenencia la valida el gateway al ejecutar; nunca se confía en un
-        // identificador de tenant enviado por el cliente.
-        accountService.getAccountById(sourceAccountId);
+/**
+ * Ejecuta una conversión FX vía Airwallex API.
+ * REQUIERE autorización verificada: la acción no puede ejecutarse
+ * sin un ALLOW de AuthorizationService.verify() con estado AUTHORIZED.
+ * RBAC (R2): solo EXECUTOR/OPERATOR pueden ejecutar conversión FX (acción financiera).
+ * Estado obligatorio: AUTHORIZED (nunca REQUESTED como ALLOW).
+ * Límite por moneda: el gateway valida saldo disponible vs amount.
+ * Segregación: approvedBy != proposedBy (el que propone no puede ejecutar el mismo request).
+ * Estado `REQUESTED` deniega con 403 y reason "Authorization not authorized: REQUESTED".
+ * Errores: 400/401/403/404/409 sin filtrar ex.getMessage().
+ */
+@PreAuthorize("hasAnyRole('EXECUTOR', 'OPERATOR')")
+@PostMapping("/fx/convert")
+public ResponseEntity<Map<String, Object>> convertFx(
+        @RequestParam String sourceAccountId,
+        @RequestParam String targetCurrency,
+        @RequestParam BigDecimal amount,
+        @RequestParam String authorizationId,
+        @RequestHeader(value = "X-Request-ID", required = false) String requestId) {
 
-        // Idempotencia durable (ADR-005/B04): clave = X-Request-ID si viene,
-        // si no, la authorizationId (consumo único). El hash cubre la carga
-        // útil para detectar reuso de clave con payload distinto (CONFLICT).
-        String tenant = TenantResolver.requireCurrentTenant();
-        String idemKey = (requestId != null && !requestId.isBlank())
-            ? requestId
-            : "auth:" + authorizationId;
-        String requestHash = IdempotencyService.sha256Hex(
-            sourceAccountId + "|" + targetCurrency + "|" + amount.toPlainString() + "|" + authorizationId);
+    // Pre-check de pertenencia al tenant (R2): la cuenta origen debe
+    // pertenecer al tenant autenticado antes de cualquier ejecución.
+    // accountService.getAccountById es tenant-scoped:
+    // - Cuenta existente del mismo tenant → continúa con el gateway.
+    // - Cuenta inexistente o de otro tenant → FinGuardException.accountNotFound
+    //   → HTTP 404 sin revelar existencia de la cuenta.
+    // La cuenta de destino se identifica por moneda (targetCurrency) y su
+    // pertenencia la valida el gateway al ejecutar; nunca se confía en un
+    // identificador de tenant enviado por el cliente.
+    accountService.getAccountById(sourceAccountId);
 
-        var begin = idempotencyService.begin(tenant, idemKey, requestHash);
-        switch (begin.result()) {
-            case REPLAY -> {
-                // Ejecución previa completada: devolver la respuesta almacenada.
+    // Idempotencia durable (ADR-005/B04): clave = X-Request-ID si viene,
+    // si no, la authorizationId (consumo único). El hash cubre la carga
+    // útil para detectar reuso de clave con payload distinto (CONFLICT).
+    String tenant = TenantResolver.requireCurrentTenant();
+    String idemKey = (requestId != null && !requestId.isBlank())
+        ? requestId
+        : "auth:" + authorizationId;
+    String requestHash = IdempotencyService.sha256Hex(
+        sourceAccountId + "|" + targetCurrency + "|" + amount.toPlainString() + "|" + authorizationId);
+
+    var begin = idempotencyService.begin(tenant, idemKey, requestHash);
+    switch (begin.result()) {
+        case REPLAY -> {
+            // Ejecución previa completada: devolver la respuesta almacenada.
+            return ResponseEntity.ok(Map.of(
+                "status", "REPLAY",
+                "requestId", requestId,
+                "authorizationId", authorizationId,
+                "cachedResponse", begin.responseBody() == null ? "" : begin.responseBody()
+            ));
+        }
+        case CONFLICT -> {
+            return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of(
+                "error", "Idempotency key reused with a different payload",
+                "requestId", requestId
+            ));
+        }
+        case IN_PROGRESS -> {
+            // Reintento tras posible caída: intentar reconciliar con el
+            // execution_state de la autorización antes de denegar (B04).
+            String reconciled = null;
+            try {
+                reconciled = idempotencyService.reconcileProcessing(
+                    tenant, idemKey, UUID.fromString(authorizationId));
+            } catch (IllegalArgumentException notUuid) {
+                reconciled = null; // authorizationId inválido -> no reconciliar
+            }
+            if (reconciled != null) {
                 return ResponseEntity.ok(Map.of(
                     "status", "REPLAY",
                     "requestId", requestId,
                     "authorizationId", authorizationId,
-                    "cachedResponse", begin.responseBody() == null ? "" : begin.responseBody()
+                    "cachedResponse", reconciled
                 ));
             }
-            case CONFLICT -> {
-                return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of(
-                    "error", "Idempotency key reused with a different payload",
-                    "requestId", requestId
-                ));
-            }
-            case IN_PROGRESS -> {
-                // Reintento tras posible caída: intentar reconciliar con el
-                // execution_state de la autorización antes de denegar (B04).
-                String reconciled = null;
-                try {
-                    reconciled = idempotencyService.reconcileProcessing(
-                        tenant, idemKey, UUID.fromString(authorizationId));
-                } catch (IllegalArgumentException notUuid) {
-                    reconciled = null; // authorizationId inválido -> no reconciliar
-                }
-                if (reconciled != null) {
-                    return ResponseEntity.ok(Map.of(
-                        "status", "REPLAY",
-                        "requestId", requestId,
-                        "authorizationId", authorizationId,
-                        "cachedResponse", reconciled
-                    ));
-                }
-                return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of(
-                    "error", "Request in progress (idempotent concurrency)",
-                    "requestId", requestId
-                ));
-            }
-            case STARTED -> { /* continúa la ejecución */ }
-        }
-
-        // Verificar autorización ANTES de ejecutar (lanza ResponseStatusException si DENY)
-        TreasuryExecutionGateway.ExecutionResult result;
-        try {
-            result = executionGateway.executeFxConversion(
-                authorizationId, sourceAccountId, targetCurrency, amount
-            );
-        } catch (ResponseStatusException e) {
-            idempotencyService.fail(begin.id());
-            return ResponseEntity.status(e.getStatusCode()).body(Map.of(
-                "error", e.getReason()
+            return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of(
+                "error", "Request in progress (idempotent concurrency)",
+                "requestId", requestId
             ));
         }
-
-        if (!result.success()) {
-            HttpStatus status;
-            switch (result.outcome()) {
-                case DENIED -> status = HttpStatus.FORBIDDEN;
-                case DISABLED -> status = HttpStatus.SERVICE_UNAVAILABLE;
-                default -> status = HttpStatus.INTERNAL_SERVER_ERROR;
-            }
-            // Ambigüedad del proveedor -> UNKNOWN (no re-ejecutar a ciegas);
-            // rechazo explícito -> FAILED.
-            if (result.outcome() == TreasuryExecutionGateway.ExecutionOutcome.AMBIGUOUS) {
-                idempotencyService.markUnknown(begin.id());
-            } else {
-                idempotencyService.fail(begin.id());
-            }
-            return ResponseEntity.status(status).body(Map.of(
-                "error", result.errorMessage(),
-                "outcome", result.outcome().name()
-            ));
-        }
-
-        // Ejecución confirmada: persistir la respuesta como COMPLETED (replay).
-        String responseBody = "GATEWAY_EXECUTED|" + authorizationId + "|"
-            + result.providerReference();
-        idempotencyService.complete(begin.id(), responseBody);
-
-        // La ejecución financiera la realiza únicamente TreasuryExecutionGateway.
-        // El controlador no llama al proveedor directamente (sin bypass).
-        // Devuelve el resultado del gateway sin modificar.
-        Map<String, Object> response = new LinkedHashMap<>();
-        response.put("status", "GATEWAY_EXECUTED");
-        response.put("authorizationId", authorizationId);
-        response.put("sourceAccountId", sourceAccountId);
-        response.put("targetCurrency", targetCurrency);
-        response.put("amount", amount);
-        response.put("requestId", requestId);
-        response.put("providerReference", result.providerReference());
-        response.put("outcome", result.outcome().name());
-        return ResponseEntity.ok(response);
+        case STARTED -> { /* continúa la ejecución */ }
     }
+
+ // **Paso 1:** Ejecutar gateway (internaliza verification de auth; lanza ResponseStatusException si DENY).
+    // El método executeFxConversion() ya verifica que el estado sea AUTHORIZED;
+    // si el authorizationState es REQUESTED, el gateway devuelve FORBIDDEN.
+    TreasuryExecutionGateway.ExecutionResult result;
+    try {
+        result = executionGateway.executeFxConversion(
+            authorizationId, sourceAccountId, targetCurrency, amount
+        );
+    } catch (ResponseStatusException e) {
+        idempotencyService.fail(begin.id());
+        return ResponseEntity.status(e.getStatusCode()).body(Map.of(
+            "error", e.getReason()
+        ));
+    }
+
+    // **Paso 2:** Si la ejecución no fue exitosa, mapper outcome a HTTP status
+    // y registrar el resultado en idempotencia (marcar UNKNOWN o FAILED).
+    if (!result.success()) {
+        HttpStatus status;
+        switch (result.outcome()) {
+            case DENIED -> status = HttpStatus.FORBIDDEN;
+            case DISABLED -> status = HttpStatus.SERVICE_UNAVAILABLE;
+            case REJECTED -> status = HttpStatus.BAD_REQUEST;
+            case AMBIGUOUS -> status = HttpStatus.UNPROCESSABLE_ENTITY;
+            default -> status = HttpStatus.INTERNAL_SERVER_ERROR;
+        }
+        // Ambigüedad del proveedor -> UNKNOWN (no re-ejecutar a ciegas);
+        // rechazo explícito -> FAILED.
+        if (result.outcome() == TreasuryExecutionGateway.ExecutionOutcome.AMBIGUOUS) {
+            idempotencyService.markUnknown(begin.id());
+        } else {
+            idempotencyService.fail(begin.id());
+        }
+        return ResponseEntity.status(status).body(Map.of(
+            "error", result.errorMessage(),
+            "outcome", result.outcome().name()
+        ));
+    }
+
+    // **Paso 3:** Ejecución confirmada: persistir la respuesta como COMPLETED (replay).
+    String responseBody = "GATEWAY_EXECUTED|" + authorizationId + "|"
+        + result.providerReference();
+    idempotencyService.complete(begin.id(), responseBody);
+
+    // La ejecución financiera la realiza únicamente TreasuryExecutionGateway.
+    // El controlador no llama al proveedor directamente (sin bypass).
+    // Devuelve el resultado del gateway sin modificar.
+    Map<String, Object> response = new LinkedHashMap<>();
+    response.put("status", "GATEWAY_EXECUTED");
+    response.put("authorizationId", authorizationId);
+    response.put("sourceAccountId", sourceAccountId);
+    response.put("targetCurrency", targetCurrency);
+    response.put("amount", amount);
+    response.put("requestId", requestId);
+    response.put("providerReference", result.providerReference());
+    response.put("outcome", result.outcome().name());
+    return ResponseEntity.ok(response);
+}
 
     /**
      * Obtiene todas las cuentas de tesorería.
