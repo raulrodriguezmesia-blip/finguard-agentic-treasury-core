@@ -30,7 +30,7 @@ public record CanonicalIdentity(String issuer, String subject, String tenant) {
         if (subject.isBlank()) throw new IllegalArgumentException("subject must not be blank");
         if (tenant.isBlank()) throw new IllegalArgumentException("tenant must not be blank");
         // Verificar que la identidad canónica cabe en VARCHAR(512)
-        String canonical = toCanonicalString();
+        String canonical = b64(issuer) + "." + b64(subject) + "." + b64(tenant);
         if (canonical.length() > 512) {
             throw new IllegalArgumentException("Canonical identity exceeds maximum length of 512 characters: " + canonical.length());
         }

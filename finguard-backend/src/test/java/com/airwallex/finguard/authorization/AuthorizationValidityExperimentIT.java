@@ -24,6 +24,12 @@ class AuthorizationValidityExperimentIT extends AbstractPostgresIntegrationIT {
     @Autowired
     private AuthorizationService authorizationService;
 
+    @Autowired
+    private AuthorizationRepository authorizationRepository;
+
+    @Autowired
+    private org.springframework.jdbc.core.JdbcTemplate jdbcTemplate;
+
     @Test
     @DisplayName("DENY: autorizaciÃ³n revocada antes de ejecutar â†’ DENY + proof persistido")
     void revokedAuthorizationBeforeExecutionShouldDeny() {
@@ -33,10 +39,13 @@ class AuthorizationValidityExperimentIT extends AbstractPostgresIntegrationIT {
         );
 
         Authorization auth = authorizationService.createAuthorization(
-            action, "v1.0.0", Instant.now().plus(1, ChronoUnit.HOURS)
+            action, "v1.0.0", Instant.now().plus(1, ChronoUnit.HOURS), "test-proposer-identity"
         );
-        // B06.3: Approve with a different identity
+        assertThat(auth.getState()).isEqualTo(AuthorizationState.REQUESTED);
+
+        // B06.3: Approve with a different identity (segregation of duties)
         auth = authorizationService.approveAuthorization(auth.getAuthorizationId(), "test-approver-identity");
+        assertThat(auth.getState()).isEqualTo(AuthorizationState.AUTHORIZED);
 
         authorizationService.revokeAuthorization(auth.getAuthorizationId(), "Approval revoked by risk team");
 
@@ -58,10 +67,13 @@ class AuthorizationValidityExperimentIT extends AbstractPostgresIntegrationIT {
         );
 
         Authorization auth = authorizationService.createAuthorization(
-            action, "v1.0.0", Instant.now().plus(1, ChronoUnit.HOURS)
+            action, "v1.0.0", Instant.now().plus(1, ChronoUnit.HOURS), "test-proposer-identity"
         );
+        assertThat(auth.getState()).isEqualTo(AuthorizationState.REQUESTED);
+
         // B06.3: Approve with a different identity
         auth = authorizationService.approveAuthorization(auth.getAuthorizationId(), "test-approver-identity");
+        assertThat(auth.getState()).isEqualTo(AuthorizationState.AUTHORIZED);
 
         AuthorizationProof proof = authorizationService.verify(auth.getAuthorizationId(), action);
 
@@ -78,8 +90,13 @@ class AuthorizationValidityExperimentIT extends AbstractPostgresIntegrationIT {
         );
 
         Authorization auth = authorizationService.createAuthorization(
-            originalAction, "v1.0.0", Instant.now().plus(1, ChronoUnit.HOURS)
+            originalAction, "v1.0.0", Instant.now().plus(1, ChronoUnit.HOURS), "test-proposer-identity"
         );
+        assertThat(auth.getState()).isEqualTo(AuthorizationState.REQUESTED);
+
+        // B06.3: Approve with a different identity
+        auth = authorizationService.approveAuthorization(auth.getAuthorizationId(), "test-approver-identity");
+        assertThat(auth.getState()).isEqualTo(AuthorizationState.AUTHORIZED);
 
         CanonicalAction tamperedAction = new CanonicalAction(
             "CONVERT_FX", "ACC_USD_001", "ACC_EUR_002",
@@ -101,14 +118,19 @@ class AuthorizationValidityExperimentIT extends AbstractPostgresIntegrationIT {
         );
 
         Authorization auth = authorizationService.createAuthorization(
-            action, "v1.0.0", Instant.now().minus(1, ChronoUnit.HOURS)
+            action, "v1.0.0", Instant.now().plus(1, ChronoUnit.HOURS), "test-proposer-identity"
         );
-        // B06.3: Approve with a different identity (even if expired, approve first)
-        try {
-            auth = authorizationService.approveAuthorization(auth.getAuthorizationId(), "test-approver-identity");
-        } catch (Exception e) {
-            // May fail if already expired; that's OK for this test
-        }
+        assertThat(auth.getState()).isEqualTo(AuthorizationState.REQUESTED);
+
+        // B06.3: Approve with a different identity
+        auth = authorizationService.approveAuthorization(auth.getAuthorizationId(), "test-approver-identity");
+        assertThat(auth.getState()).isEqualTo(AuthorizationState.AUTHORIZED);
+
+        // Vencer expires_at en la base de datos
+        java.util.UUID authId = java.util.UUID.fromString(auth.getAuthorizationId());
+        int rows = jdbcTemplate.update(
+            "UPDATE authorizations SET expires_at = now() - interval '1 hour' WHERE id = ?", authId);
+        assertThat(rows).isEqualTo(1);
 
         AuthorizationProof proof = authorizationService.verify(auth.getAuthorizationId(), action);
 
@@ -125,10 +147,13 @@ class AuthorizationValidityExperimentIT extends AbstractPostgresIntegrationIT {
         );
 
         Authorization auth = authorizationService.createAuthorization(
-            action, "v1.0.0", Instant.now().plus(1, ChronoUnit.HOURS)
+            action, "v1.0.0", Instant.now().plus(1, ChronoUnit.HOURS), "test-proposer-identity"
         );
-        // B06.3: Approve with a different identity (segregation of duties)
+        assertThat(auth.getState()).isEqualTo(AuthorizationState.REQUESTED);
+
+        // B06.3: Approve with a different identity
         auth = authorizationService.approveAuthorization(auth.getAuthorizationId(), "test-approver-identity");
+        assertThat(auth.getState()).isEqualTo(AuthorizationState.AUTHORIZED);
 
         AuthorizationProof first = authorizationService.verify(auth.getAuthorizationId(), action);
         assertThat(first.getDecision()).isEqualTo(AuthorizationDecision.ALLOW);

@@ -19,6 +19,12 @@
 -- 3. CHECK: si state = 'AUTHORIZED' entonces approved_by <> proposed_by
 --    (refuerzo de segregación para AUTHORIZED).
 
+-- Paso 0: Añadir columnas
+ALTER TABLE authorizations
+    ADD COLUMN proposed_by VARCHAR(512),
+    ADD COLUMN approved_by VARCHAR(512),
+    ADD COLUMN approved_at TIMESTAMPTZ;
+
 -- Paso 1: Migrar datos históricos (fail-closed)
 -- Marcar como EXPIRED cualquier AUTHORIZED sin evidencia de aprobación válida.
 UPDATE authorizations
@@ -27,11 +33,6 @@ SET state = 'EXPIRED',
 WHERE state = 'AUTHORIZED'
   AND (approved_by IS NULL OR approved_at IS NULL OR proposed_by IS NULL);
 
--- Paso 2: Añadir columnas
-ALTER TABLE authorizations
-    ADD COLUMN proposed_by VARCHAR(512),
-    ADD COLUMN approved_by VARCHAR(512),
-    ADD COLUMN approved_at TIMESTAMPTZ;
 
 -- Paso 3: Constraint: AUTHORIZED requiere proposed_by, approved_by y approved_at no nulos
 ALTER TABLE authorizations

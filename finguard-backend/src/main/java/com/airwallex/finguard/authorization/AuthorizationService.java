@@ -172,9 +172,13 @@ public class AuthorizationService {
         }
 
         // Verificar segregación: approvedBy != proposedBy
-        // Si proposedBy es null (legacy), rechazar aprobación (fail-closed)
-        if (entity.getProposedBy() == null) {
+        // Si proposedBy es nulo o vacío, rechazar (fail-closed)
+        if (entity.getProposedBy() == null || entity.getProposedBy().isBlank()) {
             throw new IllegalStateException("Cannot approve authorization without persisted proposer identity (fail-closed)");
+        }
+        // Rechazar si la autorización está expirada
+        if (Instant.now().isAfter(entity.getExpiresAt())) {
+            throw new IllegalStateException("Cannot approve expired authorization");
         }
         if (entity.getProposedBy().equals(approverIdentity)) {
             throw new IllegalStateException("Self-approval not allowed: approver must differ from proposer");
@@ -412,10 +416,12 @@ public class AuthorizationService {
                 }
                 // 5c. Segregacion: AUTHORIZED sin evidencia de aprobacion valida -> DENY (fail-closed)
                 // Cualquier AUTHORIZED sin approvedBy persistido (incluso legacy con proposedBy=null) falla closed
+                // También falla closed si proposedBy es null o blank
                 else if (auth.getState() == AuthorizationState.AUTHORIZED
-                        && (auth.getApprovedBy() == null || auth.getApprovedBy().isBlank())) {
+                        && (auth.getProposedBy() == null || auth.getProposedBy().isBlank()
+                            || auth.getApprovedBy() == null || auth.getApprovedBy().isBlank())) {
                     decision = AuthorizationDecision.DENY;
-                    reason = "Authorization lacks valid approval evidence: approvedBy is null or blank";
+                    reason = "Authorization lacks valid approval evidence: proposedBy or approvedBy is null or blank";
                 }
                 // 5d. Segregacion: self-approval -> DENY (cuando proposedBy y approvedBy son no-null e iguales)
                 else if (auth.getState() == AuthorizationState.AUTHORIZED
