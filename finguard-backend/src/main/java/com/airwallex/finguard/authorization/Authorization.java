@@ -19,6 +19,9 @@ public class Authorization {
     private final Instant expiresAt;
     private AuthorizationState state;
     private String revokedReason;
+    private String proposedBy;
+    private String approvedBy;
+    private Instant approvedAt;
 
     public Authorization(String actionHash, String policyVersion, Instant expiresAt) {
         this.authorizationId = UUID.randomUUID().toString();
@@ -36,12 +39,41 @@ public class Authorization {
     public Instant getExpiresAt() { return expiresAt; }
     public AuthorizationState getState() { return state; }
     public String getRevokedReason() { return revokedReason; }
+    public String getProposedBy() { return proposedBy; }
+    public String getApprovedBy() { return approvedBy; }
+    public Instant getApprovedAt() { return approvedAt; }
+
+    public void setProposedBy(String proposedBy) { this.proposedBy = proposedBy; }
+    public void setApprovedBy(String approvedBy) { this.approvedBy = approvedBy; }
+    public void setApprovedAt(Instant approvedAt) { this.approvedAt = approvedAt; }
 
     public void authorize() {
         if (state != AuthorizationState.REQUESTED) {
             throw new IllegalStateException("Cannot authorize from state: " + state);
         }
         this.state = AuthorizationState.AUTHORIZED;
+    }
+
+    /**
+     * Approve an authorization with a stable canonical identity.
+     * Enforces:
+     * - Only REQUESTED authorizations can be approved
+     * - approvedBy must be different from proposedBy (separation of duties)
+     * - approvedBy must not be null or blank
+     */
+    public void approve(String approverIdentity) {
+        if (state != AuthorizationState.REQUESTED) {
+            throw new IllegalStateException("Cannot approve from state: " + state);
+        }
+        if (approverIdentity == null || approverIdentity.isBlank()) {
+            throw new IllegalArgumentException("Approver identity must not be null or blank");
+        }
+        if (approverIdentity.equals(proposedBy)) {
+            throw new IllegalStateException("Self-approval not allowed: approver must differ from proposer");
+        }
+        this.state = AuthorizationState.AUTHORIZED;
+        this.approvedBy = approverIdentity;
+        this.approvedAt = Instant.now();
     }
 
     public void revoke(String reason) {

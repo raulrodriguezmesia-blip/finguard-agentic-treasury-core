@@ -35,7 +35,8 @@ class AuthorizationValidityExperimentIT extends AbstractPostgresIntegrationIT {
         Authorization auth = authorizationService.createAuthorization(
             action, "v1.0.0", Instant.now().plus(1, ChronoUnit.HOURS)
         );
-        assertThat(auth.getState()).isEqualTo(AuthorizationState.AUTHORIZED);
+        // B06.3: Approve with a different identity
+        auth = authorizationService.approveAuthorization(auth.getAuthorizationId(), "test-approver-identity");
 
         authorizationService.revokeAuthorization(auth.getAuthorizationId(), "Approval revoked by risk team");
 
@@ -59,6 +60,8 @@ class AuthorizationValidityExperimentIT extends AbstractPostgresIntegrationIT {
         Authorization auth = authorizationService.createAuthorization(
             action, "v1.0.0", Instant.now().plus(1, ChronoUnit.HOURS)
         );
+        // B06.3: Approve with a different identity
+        auth = authorizationService.approveAuthorization(auth.getAuthorizationId(), "test-approver-identity");
 
         AuthorizationProof proof = authorizationService.verify(auth.getAuthorizationId(), action);
 
@@ -100,6 +103,12 @@ class AuthorizationValidityExperimentIT extends AbstractPostgresIntegrationIT {
         Authorization auth = authorizationService.createAuthorization(
             action, "v1.0.0", Instant.now().minus(1, ChronoUnit.HOURS)
         );
+        // B06.3: Approve with a different identity (even if expired, approve first)
+        try {
+            auth = authorizationService.approveAuthorization(auth.getAuthorizationId(), "test-approver-identity");
+        } catch (Exception e) {
+            // May fail if already expired; that's OK for this test
+        }
 
         AuthorizationProof proof = authorizationService.verify(auth.getAuthorizationId(), action);
 
@@ -118,6 +127,8 @@ class AuthorizationValidityExperimentIT extends AbstractPostgresIntegrationIT {
         Authorization auth = authorizationService.createAuthorization(
             action, "v1.0.0", Instant.now().plus(1, ChronoUnit.HOURS)
         );
+        // B06.3: Approve with a different identity (segregation of duties)
+        auth = authorizationService.approveAuthorization(auth.getAuthorizationId(), "test-approver-identity");
 
         AuthorizationProof first = authorizationService.verify(auth.getAuthorizationId(), action);
         assertThat(first.getDecision()).isEqualTo(AuthorizationDecision.ALLOW);

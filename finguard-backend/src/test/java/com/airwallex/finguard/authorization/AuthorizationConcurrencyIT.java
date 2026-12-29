@@ -71,10 +71,12 @@ class AuthorizationConcurrencyIT extends AbstractPostgresIntegrationIT {
             new BigDecimal("10000.00"), "USD", "EUR"
         );
 
-        // 2. Create Authorization (AUTHORIZED = en cola)
+        // 2. Create Authorization (REQUESTED)
         Authorization auth = authorizationService.createAuthorization(
             action, "v1.0.0", Instant.now().plus(24, ChronoUnit.HOURS)
         );
+        // B06.3: Approve with a different identity (segregation of duties)
+        authorizationService.approveAuthorization(auth.getAuthorizationId(), "test-approver-identity");
 
         // 3. Preparar sincronización
         CyclicBarrier barrier = new CyclicBarrier(threadCount);

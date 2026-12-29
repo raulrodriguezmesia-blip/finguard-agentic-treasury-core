@@ -96,13 +96,29 @@ public class AuthorizationService {
     }
 
     /**
-     * Crea y autoriza una nueva autorización para una acción.
-     * Persiste en la base de datos.
+     * Crea y persiste una nueva autorización en estado REQUESTED.
+     * Sobrecarga de compatibilidad: proposedBy = null (autorización histórica).
+     * Para nuevas autorizaciones, usar la sobrecarga con proposedBy.
      */
     @Transactional
     public Authorization createAuthorization(CanonicalAction action, String policyVersion, Instant expiresAt) {
+        return createAuthorization(action, policyVersion, expiresAt, null);
+    }
+
+    /**
+     * Crea y persiste una nueva autorización en estado REQUESTED.
+     * La autorización debe ser aprobada posteriormente por una identidad
+     * distinta (segregación de funciones).
+     *
+     * @param action la acción canónica a autorizar
+     * @param policyVersion versión de la política aplicada
+     * @param expiresAt fecha de expiración
+     * @param proposedBy identidad canónica del proponente (issuer+subject+tenant)
+     */
+    @Transactional
+    public Authorization createAuthorization(CanonicalAction action, String policyVersion, Instant expiresAt, String proposedBy) {
         Authorization auth = new Authorization(action.getActionHash(), policyVersion, expiresAt);
-        auth.authorize();
+        auth.setProposedBy(proposedBy);
 
         AuthorizationEntity entity = new AuthorizationEntity(
             UUID.fromString(auth.getAuthorizationId()),
@@ -110,11 +126,90 @@ public class AuthorizationService {
             policyVersion,
             auth.getState(),
             auth.getCreatedAt(),
-            expiresAt
+            expiresAt,
+            proposedBy,
+            null,  // approvedBy - null hasta aprobación
+            null   // approvedAt - null hasta aprobación
         );
         authorizationRepository.save(entity);
 
         return auth;
+    }
+
+    /**
+     * Aprueba una autorización existente en estado REQUESTED.
+     * Transición atómica: REQUESTED → AUTHORIZED con identidad del aprobador.
+     *
+     * Enforce:
+     * - Solo autorizaciones en estado REQUESTED pueden ser aprobadas
+     * - El aprobador debe ser distinto del proponente (segregación)
+     * - La aprobación es atómica (transacción única)
+     * - La identidad del aprobador se persiste en approved_by y approved_at
+     *
+     * @param authorizationId ID de la autorización a aprobar
+     * @param approverIdentity identidad canónica del aprobador
+     * @throws IllegalStateException si la autorización no está en estado REQUESTED
+     * @throws IllegalStateException si el aprobador es el mismo que el proponente
+     * @throws IllegalArgumentException si la autorización no existe
+     */
+    @Transactional
+    public Authorization approveAuthorization(String authorizationId, String approverIdentity) {
+        if (approverIdentity == null || approverIdentity.isBlank()) {
+            throw new IllegalArgumentException("Approver identity must not be null or blank");
+        }
+
+        UUID authId = parseUuidOrNull(authorizationId);
+        if (authId == null) {
+            throw new IllegalArgumentException("Invalid authorization id: " + authorizationId);
+        }
+
+        AuthorizationEntity entity = authorizationRepository.findByIdWithLock(authId)
+            .orElseThrow(() -> new IllegalArgumentException("Authorization not found: " + authorizationId));
+
+        // Verificar estado REQUESTED
+        if (entity.getState() != AuthorizationState.REQUESTED) {
+            throw new IllegalStateException("Cannot approve from state: " + entity.getState());
+        }
+
+        // Verificar segregación: approvedBy != proposedBy
+        // Si proposedBy es null (legacy), rechazar aprobación (fail-closed)
+        if (entity.getProposedBy() == null) {
+            throw new IllegalStateException("Cannot approve authorization without persisted proposer identity (fail-closed)");
+        }
+        if (entity.getProposedBy().equals(approverIdentity)) {
+            throw new IllegalStateException("Self-approval not allowed: approver must differ from proposer");
+        }
+
+        // Transición atómica: REQUESTED → AUTHORIZED
+        entity.setState(AuthorizationState.AUTHORIZED);
+        entity.setApprovedBy(approverIdentity);
+        entity.setApprovedAt(Instant.now());
+        authorizationRepository.save(entity);
+
+        // Reconstruir objeto de dominio
+        Authorization auth = new Authorization(entity.getActionHash(), entity.getPolicyVersion(), entity.getExpiresAt());
+        auth.setProposedBy(entity.getProposedBy());
+        auth.approve(approverIdentity);
+        // Sincronizar estado
+        // (la entidad ya fue persistida con AUTHORIZED)
+
+        return auth;
+    }
+
+    /**
+     * Verifica si una autorización tiene evidencia de aprobación válida.
+     * Fail-closed: si no tiene approvedBy y approvedAt, no puede ejecutarse.
+     */
+    public boolean hasValidApproval(String authorizationId) {
+        UUID authId = parseUuidOrNull(authorizationId);
+        if (authId == null) return false;
+
+        return authorizationRepository.findById(authId)
+            .map(entity -> entity.getState() == AuthorizationState.AUTHORIZED
+                    && entity.getApprovedBy() != null
+                    && !entity.getApprovedBy().isBlank()
+                    && entity.getApprovedAt() != null)
+            .orElse(false);
     }
 
     /**
@@ -309,6 +404,26 @@ public class AuthorizationService {
                 else if (auth.getState() == AuthorizationState.CONSUMED) {
                     decision = AuthorizationDecision.DENY;
                     reason = "Authorization already consumed (single-use)";
+                }
+                // 5b. Lifecycle: REQUESTED (no aprobada) -> DENY
+                else if (auth.getState() == AuthorizationState.REQUESTED) {
+                    decision = AuthorizationDecision.DENY;
+                    reason = "Authorization not approved: state is REQUESTED, requires approval";
+                }
+                // 5c. Segregacion: AUTHORIZED sin evidencia de aprobacion valida -> DENY (fail-closed)
+                // Cualquier AUTHORIZED sin approvedBy persistido (incluso legacy con proposedBy=null) falla closed
+                else if (auth.getState() == AuthorizationState.AUTHORIZED
+                        && (auth.getApprovedBy() == null || auth.getApprovedBy().isBlank())) {
+                    decision = AuthorizationDecision.DENY;
+                    reason = "Authorization lacks valid approval evidence: approvedBy is null or blank";
+                }
+                // 5d. Segregacion: self-approval -> DENY (cuando proposedBy y approvedBy son no-null e iguales)
+                else if (auth.getState() == AuthorizationState.AUTHORIZED
+                        && auth.getProposedBy() != null
+                        && auth.getApprovedBy() != null
+                        && auth.getProposedBy().equals(auth.getApprovedBy())) {
+                    decision = AuthorizationDecision.DENY;
+                    reason = "Self-approval not allowed: approver must differ from proposer";
                 }
                 // 6. Autoritativo: saldo real con reserva (ADR-001) y cuenta ACTIVE
                 else {

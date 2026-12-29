@@ -1,5 +1,6 @@
 package com.airwallex.finguard.controller;
 
+import com.airwallex.finguard.authorization.Authorization;
 import com.airwallex.finguard.authorization.AuthorizationDecision;
 import com.airwallex.finguard.authorization.AuthorizationProof;
 import com.airwallex.finguard.authorization.AuthorizationService;
@@ -11,6 +12,7 @@ import com.airwallex.finguard.service.AccountService;
 import com.airwallex.finguard.service.IdempotencyService;
 import com.airwallex.finguard.service.TreasuryControllerService;
 import com.airwallex.finguard.service.AirwallexAPIService;
+import com.airwallex.finguard.security.CanonicalIdentity;
 import com.airwallex.finguard.security.TenantResolver;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Profile;
@@ -227,6 +229,71 @@ public ResponseEntity<Map<String, Object>> convertFx(
     response.put("outcome", result.outcome().name());
     return ResponseEntity.ok(response);
 }
+
+    /**
+     * Aprueba una autorización existente en estado REQUESTED.
+     * Transición atómica: REQUESTED → AUTHORIZED con identidad del aprobador.
+     *
+     * RBAC: solo APPROVER puede aprobar (segregación de funciones).
+     * La identidad del aprobador se deriva exclusivamente del JWT validado
+     * (issuer + subject + tenant), nunca del request body o parámetros.
+     * Self-approval (proposer == approver) es rechazado con 403.
+     * Errores: 400/401/403/404/409 sin filtrar ex.getMessage().
+     */
+    @PreAuthorize("hasRole('APPROVER')")
+    @PostMapping("/authorizations/{authorizationId}/approve")
+    public ResponseEntity<Map<String, Object>> approveAuthorization(
+            @PathVariable String authorizationId) {
+
+        // Derivar identidad canónica del JWT validado (nunca del request)
+        org.springframework.security.core.Authentication authentication =
+            org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication();
+        String tenant = TenantResolver.requireCurrentTenant();
+
+        String issuer = null;
+        String subject = null;
+        if (authentication instanceof org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken jwtAuth) {
+            org.springframework.security.oauth2.jwt.Jwt jwt = jwtAuth.getToken();
+            issuer = jwt.getIssuer() != null ? jwt.getIssuer().toString() : null;
+            subject = jwt.getSubject();
+        }
+
+        if (issuer == null || subject == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(Map.of(
+                "error", "Missing or invalid JWT identity claims"
+            ));
+        }
+
+        CanonicalIdentity approverIdentity = new CanonicalIdentity(issuer, subject, tenant);
+
+        try {
+            Authorization approved = authorizationService.approveAuthorization(
+                authorizationId, approverIdentity.toCanonicalString());
+            return ResponseEntity.ok(Map.of(
+                "authorizationId", authorizationId,
+                "state", "AUTHORIZED",
+                "approvedBy", approved.getApprovedBy(),
+                "approvedAt", approved.getApprovedAt().toString()
+            ));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.status(HttpStatus.NOT_FOUND).body(Map.of(
+                "error", e.getMessage()
+            ));
+        } catch (IllegalStateException e) {
+            if (e.getMessage() != null && e.getMessage().contains("Self-approval")) {
+                return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of(
+                    "error", e.getMessage()
+                ));
+            }
+            return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of(
+                "error", e.getMessage()
+            ));
+        } catch (Exception e) {
+            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(Map.of(
+                "error", "Approval failed"
+            ));
+        }
+    }
 
     /**
      * Obtiene todas las cuentas de tesorería.

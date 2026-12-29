@@ -99,8 +99,11 @@ class AuthorizationProofIT extends AbstractPostgresIntegrationIT {
         Authorization auth = authorizationService.createAuthorization(
             action, "v1.0.0", Instant.now().plus(24, ChronoUnit.HOURS)
         );
+        // B06.3: Approve with a different identity (segregation of duties)
+        Authorization approvedAuth = authorizationService.approveAuthorization(auth.getAuthorizationId(), "test-approver-identity");
         assertNotNull(auth);
-        assertEquals(AuthorizationState.AUTHORIZED, auth.getState());
+        assertEquals(AuthorizationState.AUTHORIZED, approvedAuth.getState());
+        auth = approvedAuth;
 
         // 3. Queue (simulado â€” la acciÃ³n queda en espera)
         // (no hay cola real; el estado AUTHORIZED representa "en cola")
@@ -122,7 +125,9 @@ class AuthorizationProofIT extends AbstractPostgresIntegrationIT {
         List<AuthorizationProofEntity> persisted =
             proofRepository.findByAuthorizationIdOrderByCreatedAtAscIdAsc(
                 UUID.fromString(auth.getAuthorizationId())
-            );
+        );
+        // B06.3: Approve with a different identity (segregation of duties)
+        auth = authorizationService.approveAuthorization(auth.getAuthorizationId(), "test-approver-identity");
         assertEquals(1, persisted.size());
 
         AuthorizationProofEntity saved = persisted.get(0);
