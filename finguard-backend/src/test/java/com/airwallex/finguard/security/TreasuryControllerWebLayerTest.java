@@ -200,9 +200,32 @@ class TreasuryControllerWebLayerTest {
         }
 
         @Test
-        @DisplayName("OPERATOR can access evaluate -> reaches controller (mocked service)")
-        void operatorCanEvaluate() throws Exception {
+        @DisplayName("OPERATOR cannot access evaluate -> 403 (RBAC restrictivo)")
+        void operatorCannotEvaluate() throws Exception {
             String jwt = TestJwtFactory.validJwt("tenant-a", "OPERATOR");
+            mockMvc.perform(post(EVALUATE_ENDPOINT)
+                            .header("Authorization", "Bearer " + jwt)
+                            .header("X-Request-ID", "eval-123"))
+                    .andExpect(status().isForbidden());
+        }
+
+        @Test
+        @DisplayName("PROPOSER can access evaluate -> reaches controller (mocked service)")
+        void proposerCanEvaluate() throws Exception {
+            String jwt = TestJwtFactory.validJwt("tenant-a", "PROPOSER");
+            when(treasuryControllerService.evaluateTreasury(anyString(), any(), any()))
+                    .thenReturn(TreasuryControllerService.TreasuryEvaluationResponse.builder()
+                            .requestId("eval-123").build());
+            mockMvc.perform(post(EVALUATE_ENDPOINT)
+                            .header("Authorization", "Bearer " + jwt)
+                            .header("X-Request-ID", "eval-123"))
+                    .andExpect(status().isOk());
+        }
+
+        @Test
+        @DisplayName("REQUESTER can access evaluate -> reaches controller (mocked service)")
+        void requesterCanEvaluate() throws Exception {
+            String jwt = TestJwtFactory.validJwt("tenant-a", "REQUESTER");
             when(treasuryControllerService.evaluateTreasury(anyString(), any(), any()))
                     .thenReturn(TreasuryControllerService.TreasuryEvaluationResponse.builder()
                             .requestId("eval-123").build());
