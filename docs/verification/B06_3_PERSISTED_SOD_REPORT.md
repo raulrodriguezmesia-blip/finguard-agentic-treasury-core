@@ -1,7 +1,7 @@
 # FinGuard B06.3 - Persisted SoD Verification Report
 
 - **Branch:** feat/b06-auth-boundary-hardening
-- **Commit (HEAD):** d1dfad3e82ec632d4a05ecf0d2dc11a03b0622e5
+- **Commit (HEAD):** 9eb510d
 - **Verification Window:** 2026-12-30 (Failsafe verify completed with BUILD SUCCESS, 51/51)
 - **Report Updated (local):** 2026-12-30
 
@@ -12,11 +12,15 @@
 | Surefire | target/surefire-reports | 13 | 93 | 0 | 0 | 0 | PASS |
 | Failsafe | target/failsafe-reports | 10 | 51 | 0 | 0 | 0 | PASS |
 
-> Nota: en esta iteración se corrigió un flake de aislamiento en `AuthorizationConcurrencyIT`
-> (commits `d1dfad3`): la aserción ahora cuenta los proofs de la autorización bajo test en lugar
-> de todos los proofs del contenedor compartido. Sin el fix, el CI podía reportar "51 != 50" por
-> proofs huérfanos de contención/pruebas previas. Re-verificación completa: Surefire 93/93 y
-> Failsafe 51/51, 0 failures/0 errors.
+> Nota: en esta iteración se corrigieron dos flakes de aislamiento en
+> `AuthorizationConcurrencyIT` (commits `d1dfad3` y `9eb510d`). `d1dfad3` acota el
+> conteo de proofs a la autorización bajo test. `9eb510d` aísla la clase en su propio
+> contenedor Postgres/base de datos para que la cadena global empiece en GENESIS sin
+> borrar tablas append-only (`authorization_proofs`/`execution_state` tienen triggers
+> BEFORE DELETE en V1/V2 y `authorizations` es referenciado por `execution_state`);
+> el intento previo de `deleteAll()` en `@BeforeEach` fallaba en CI por esas
+> protecciones. Re-verificación completa: Surefire 93/93 y Failsafe 51/51,
+> 0 failures/0 errors.
 
 ## Failsafe Suites Breakdown
 
@@ -93,4 +97,4 @@
 
 ## Final Verdict
 
-**PASS** — B06.3 Security Hardening Complete. Infrastructure complete (CanonicalIdentity, V11, AuthorizationEntity, Authorization domain, AuthorizationService, TreasuryController /approve, doVerify fail-closed). Negative security tests implemented (6 scenarios). Surefire 93/93 PASS, Failsafe 51/51 PASS (incluye `AuthorizationConcurrencyIT` 1/1 tras el fix de aislamiento `d1dfad3`). Verificación completa ejecutada en HEAD `d1dfad3` (BUILD SUCCESS).
+**PASS** — B06.3 Security Hardening Complete. Infrastructure complete (CanonicalIdentity, V11, AuthorizationEntity, Authorization domain, AuthorizationService, TreasuryController /approve, doVerify fail-closed). Negative security tests implemented (6 scenarios). Surefire 93/93 PASS, Failsafe 51/51 PASS (incluye `AuthorizationConcurrencyIT` 1/1 con aislamiento en base dedicada `9eb510d`). Verificación completa ejecutada con BUILD SUCCESS.
