@@ -1,7 +1,7 @@
 # FinGuard B06.3 - Persisted SoD Verification Report
 
 - **Branch:** feat/b06-auth-boundary-hardening
-- **Commit (HEAD):** 9eb510d
+- **Commit (HEAD):** ddd7028
 - **Verification Window:** 2026-12-30 (Failsafe verify completed with BUILD SUCCESS, 51/51)
 - **Report Updated (local):** 2026-12-30
 
@@ -98,3 +98,7 @@
 ## Final Verdict
 
 **PASS** — B06.3 Security Hardening Complete. Infrastructure complete (CanonicalIdentity, V11, AuthorizationEntity, Authorization domain, AuthorizationService, TreasuryController /approve, doVerify fail-closed). Negative security tests implemented (6 scenarios). Surefire 93/93 PASS, Failsafe 51/51 PASS (incluye `AuthorizationConcurrencyIT` 1/1 con aislamiento en base dedicada `9eb510d`). Verificación completa ejecutada con BUILD SUCCESS.
+
+## Security Scan (Trivy) — Open Security Gate
+
+El job `Security Scan (Trivy)` del CI sigue en **FAIL** por 14 findings de **dependencias** (11 CRITICAL + 3 HIGH) en Tomcat / Spring Framework / actuator, **independientes de la lógica de B06.3**. Se mantiene como *open security gate* y se propone un PR dedicado al upgrade de Spring Boot 3.2.0 → 3.5.16 (y Tomcat/Spring correspondientes), por el salto mayor y su propio riesgo. No se mezcla con este PR de auth boundary.
