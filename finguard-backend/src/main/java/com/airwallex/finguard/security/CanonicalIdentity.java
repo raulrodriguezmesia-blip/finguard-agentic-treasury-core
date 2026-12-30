@@ -48,6 +48,24 @@ public record CanonicalIdentity(String issuer, String subject, String tenant) {
     }
 
     /**
+     * Reconstruye una identidad canónica desde su representación canónica.
+     * Formato: Base64(issuer) + "." + Base64(subject) + "." + Base64(tenant)
+     */
+    public static CanonicalIdentity fromCanonicalString(String canonical) {
+        if (canonical == null || canonical.isBlank()) {
+            throw new IllegalArgumentException("Canonical identity string must not be null or blank");
+        }
+        String[] parts = canonical.split("\\.", 3);
+        if (parts.length != 3) {
+            throw new IllegalArgumentException("Invalid canonical identity format: expected 3 parts separated by '.'");
+        }
+        String issuer = new String(Base64.getUrlDecoder().decode(parts[0]), StandardCharsets.UTF_8);
+        String subject = new String(Base64.getUrlDecoder().decode(parts[1]), StandardCharsets.UTF_8);
+        String tenant = new String(Base64.getUrlDecoder().decode(parts[2]), StandardCharsets.UTF_8);
+        return new CanonicalIdentity(issuer, subject, tenant);
+    }
+
+    /**
      * Representación canónica estable y no ambigua.
      * Formato: Base64(issuer) + "." + Base64(subject) + "." + Base64(tenant)
      */

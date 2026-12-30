@@ -3,6 +3,7 @@ package com.airwallex.finguard.authorization;
 import com.airwallex.finguard.execution.ExecutionState;
 import com.airwallex.finguard.execution.ExecutionStateRepository;
 import com.airwallex.finguard.repository.AccountRepository;
+import com.airwallex.finguard.security.CanonicalIdentity;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PessimisticLockException;
 import org.slf4j.Logger;
@@ -179,6 +180,12 @@ public class AuthorizationService {
         // Rechazar si la autorización está expirada
         if (Instant.now().isAfter(entity.getExpiresAt())) {
             throw new IllegalStateException("Cannot approve expired authorization");
+        }
+        // Cross-tenant check: el aprobador debe pertenecer al mismo tenant que el proponente
+        CanonicalIdentity proposerIdentity = CanonicalIdentity.fromCanonicalString(entity.getProposedBy());
+        CanonicalIdentity approverIdentityObj = CanonicalIdentity.fromCanonicalString(approverIdentity);
+        if (!proposerIdentity.tenant().equals(approverIdentityObj.tenant())) {
+            throw new IllegalStateException("Cross-tenant approval not allowed: approver tenant must match proposer tenant");
         }
         if (entity.getProposedBy().equals(approverIdentity)) {
             throw new IllegalStateException("Self-approval not allowed: approver must differ from proposer");

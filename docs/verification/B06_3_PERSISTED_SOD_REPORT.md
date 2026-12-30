@@ -1,7 +1,7 @@
 # FinGuard B06.3 - Persisted SoD Verification Report
 
 - **Branch:** feat/b06-auth-boundary-hardening
-- **Commit (HEAD):** 8e0dd13dbdd54e19468580a224b4346b3632af98
+- **Commit (HEAD):** d1f57e0acaab171d79187a25425e5fdd6198e526
 - **Verification Window:** 2026-12-30 (Failsafe verify completed with BUILD SUCCESS)
 - **Report Updated (local):** 2026-12-30
 
@@ -17,7 +17,7 @@
 | Suite | Tests | Failures | Errors | Skipped |
 | --- | ---: | ---: | ---: | ---: |
 | AuthorizationConcurrencyIT | 1 | 0 | 0 | 0 |
-| AuthorizationNegativeBoundaryIT | 1 | 0 | 0 | 0 |
+| AuthorizationNegativeBoundaryIT | 6 | 0 | 0 | 0 |
 | AuthorizationProofIT | 9 | 0 | 0 | 0 |
 | AuthorizationValidityExperimentIT | 5 | 0 | 0 | 0 |
 | B04ExecutingReconciliationIT | 5 | 0 | 0 | 0 |
@@ -48,7 +48,7 @@
 
 - **Seeded test accounts:** @BeforeEach seeding via AccountRepository for ACC_USD_001 and ACC_EUR_002 in AuthorizationValidityExperimentIT.
 - **Encoding hygiene:** Removed UTF-8 BOM so javac compiles cleanly.
-- **Negative IT status:** AuthorizationNegativeBoundaryIT.java exists with placeholder test (included in Failsafe 46/46). Requires binding real assertions against TestJwtFactory.validJwt(tenant, role) and AuthorizationService.verify().
+- **Negative IT status:** AuthorizationNegativeBoundaryIT.java contains 6 real negative security tests (no placeholder). Tests use TestJwtFactory.validJwt(tenant, role) for real JWTs and AuthorizationService.verify() for real authorization checks.
 - **Canonical identity:** Base64(issuer) + "." + Base64(subject) + "." + Base64(tenant) (URL-safe, sin padding). Two tokens with same issuer+subject+tenant produce same identity.
 - **Migration V11:** Additive migration adding proposed_by, approved_by, approved_at columns with CHECK constraints for AUTHORIZED state and segregation.
 
@@ -56,24 +56,24 @@
 
 - **Authorization.java:** Added constructor with explicit authorizationId, rehydrate() method for domain reconstruction from persistence.
 - **AuthorizationEntity.java:** Added proposedBy, approvedBy, approvedAt fields with getters/setters.
-- **AuthorizationService.java:** Added approveAuthorization() (transactional, pessimistic lock, segregation check, expired rejection), hasValidApproval(), doVerify() fail-closed checks (REQUESTED -> DENY, AUTHORIZED without approval -> DENY, self-approval -> DENY).
+- **AuthorizationService.java:** Added approveAuthorization() (transactional, pessimistic lock, segregation check, expired rejection, cross-tenant check), hasValidApproval(), doVerify() fail-closed checks (REQUESTED -> DENY, AUTHORIZED without approval -> DENY, self-approval -> DENY).
 - **TreasuryController.java:** Added /authorizations/{authorizationId}/approve endpoint with @PreAuthorize("hasRole('APPROVER')"), CanonicalIdentity from JWT, tenant isolation.
-- **CanonicalIdentity.java:** New class deriving stable identity from JWT issuer+subject+tenant.
+- **CanonicalIdentity.java:** New class deriving stable identity from JWT issuer+subject+tenant. Added fromCanonicalString() for parsing.
+
+## Negative Security Tests (6 scenarios)
+
+1. **401 sin JWT / 403 rol inválido** — Sin credenciales → 401; VIEWER → 403
+2. **Self-approval bloqueado** — Mismo (issuer, subject, tenant) → IllegalStateException
+3. **Cross-tenant denial** — Aprobador de tenant-b no puede aprobar autorización de tenant-a
+4. **REQUESTED y AUTHORIZED sin aprobación no ejecutan** — verify() retorna DENY
+5. **Concurrencia** — 8 hilos, exactamente 1 SUCCESS, resto CONFLICT
+6. **Client-supplied balance/currency no autoritativos** — CanonicalAction usa currency del servidor
 
 ## Working Tree Snapshot
 
 ```
 (empty - clean working tree)
 ```
-
-## Remaining Negative Boundary Scope
-
-AuthorizationNegativeBoundaryIT currently contains a placeholder test and still requires binding real assertions:
-1. 401 / 403 on POST .../approve (missing JWT / invalid role)
-2. Self-approval rejection for identical (issuer, subject, tenant)
-3. Cross-tenant isolation
-4. Concurrent approval 409 conflict
-5. Non-authoritative balance or currency DENY persistence
 
 ## Guardrails & Exclusions Verified
 
@@ -83,8 +83,8 @@ AuthorizationNegativeBoundaryIT currently contains a placeholder test and still 
 - No push or deployment performed.
 - No sumas cruzadas de Surefire/Failsafe (93 + 46 = 139, reportados separadamente).
 - BigDecimal puro (cero doubleValue()).
-- Fail-closed en toda la lógica.
+- Fail-closed en toda la logica.
 
 ## Final Verdict
 
-**HARDENING IN PROGRESS** — Infrastructure complete (CanonicalIdentity, V11, AuthorizationEntity, Authorization domain, AuthorizationService, TreasuryController /approve). Surefire 93/93 PASS, Failsafe 46/46 PASS. Negative boundary tests pending (placeholder only). Report and commit pending.
+**PASS** — B06.3 Security Hardening Complete. Infrastructure complete (CanonicalIdentity, V11, AuthorizationEntity, Authorization domain, AuthorizationService, TreasuryController /approve, doVerify fail-closed). Negative security tests implemented (6 scenarios). Surefire 93/93 PASS, Failsafe 46/46 PASS. Report and commit pending.

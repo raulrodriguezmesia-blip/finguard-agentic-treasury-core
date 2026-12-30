@@ -56,12 +56,12 @@ class AuthorizationValidityExperimentIT extends AbstractPostgresIntegrationIT {
         );
 
         Authorization auth = authorizationService.createAuthorization(
-            action, "v1.0.0", Instant.now().plus(1, ChronoUnit.HOURS), "test-proposer-identity"
+            action, "v1.0.0", Instant.now().plus(1, ChronoUnit.HOURS), "aHR0cHM6Ly9hdXRoLmZpbmd1YXJkLmxvY2Fs.bWFrZXItZXhwZXJpbWVudA.ZGVmYXVsdA"
         );
         assertThat(auth.getState()).isEqualTo(AuthorizationState.REQUESTED);
 
         // B06.3: Approve with a different identity (segregation of duties)
-        auth = authorizationService.approveAuthorization(auth.getAuthorizationId(), "test-approver-identity");
+        auth = authorizationService.approveAuthorization(auth.getAuthorizationId(), "aHR0cHM6Ly9hdXRoLmZpbmd1YXJkLmxvY2Fs.Y2hlY2tlci1leHBlcmltZW50.ZGVmYXVsdA");
         assertThat(auth.getState()).isEqualTo(AuthorizationState.AUTHORIZED);
 
         authorizationService.revokeAuthorization(auth.getAuthorizationId(), "Approval revoked by risk team");
@@ -84,12 +84,12 @@ class AuthorizationValidityExperimentIT extends AbstractPostgresIntegrationIT {
         );
 
         Authorization auth = authorizationService.createAuthorization(
-            action, "v1.0.0", Instant.now().plus(1, ChronoUnit.HOURS), "test-proposer-identity"
+            action, "v1.0.0", Instant.now().plus(1, ChronoUnit.HOURS), "aHR0cHM6Ly9hdXRoLmZpbmd1YXJkLmxvY2Fs.bWFrZXItZXhwZXJpbWVudA.ZGVmYXVsdA"
         );
         assertThat(auth.getState()).isEqualTo(AuthorizationState.REQUESTED);
 
         // B06.3: Approve with a different identity
-        auth = authorizationService.approveAuthorization(auth.getAuthorizationId(), "test-approver-identity");
+        auth = authorizationService.approveAuthorization(auth.getAuthorizationId(), "aHR0cHM6Ly9hdXRoLmZpbmd1YXJkLmxvY2Fs.Y2hlY2tlci1leHBlcmltZW50.ZGVmYXVsdA");
         assertThat(auth.getState()).isEqualTo(AuthorizationState.AUTHORIZED);
 
         AuthorizationProof proof = authorizationService.verify(auth.getAuthorizationId(), action);
@@ -107,12 +107,12 @@ class AuthorizationValidityExperimentIT extends AbstractPostgresIntegrationIT {
         );
 
         Authorization auth = authorizationService.createAuthorization(
-            originalAction, "v1.0.0", Instant.now().plus(1, ChronoUnit.HOURS), "test-proposer-identity"
+            originalAction, "v1.0.0", Instant.now().plus(1, ChronoUnit.HOURS), "aHR0cHM6Ly9hdXRoLmZpbmd1YXJkLmxvY2Fs.bWFrZXItZXhwZXJpbWVudA.ZGVmYXVsdA"
         );
         assertThat(auth.getState()).isEqualTo(AuthorizationState.REQUESTED);
 
         // B06.3: Approve with a different identity
-        auth = authorizationService.approveAuthorization(auth.getAuthorizationId(), "test-approver-identity");
+        auth = authorizationService.approveAuthorization(auth.getAuthorizationId(), "aHR0cHM6Ly9hdXRoLmZpbmd1YXJkLmxvY2Fs.Y2hlY2tlci1leHBlcmltZW50.ZGVmYXVsdA");
         assertThat(auth.getState()).isEqualTo(AuthorizationState.AUTHORIZED);
 
         CanonicalAction tamperedAction = new CanonicalAction(
@@ -135,12 +135,12 @@ class AuthorizationValidityExperimentIT extends AbstractPostgresIntegrationIT {
         );
 
         Authorization auth = authorizationService.createAuthorization(
-            action, "v1.0.0", Instant.now().plus(1, ChronoUnit.HOURS), "test-proposer-identity"
+            action, "v1.0.0", Instant.now().plus(1, ChronoUnit.HOURS), "aHR0cHM6Ly9hdXRoLmZpbmd1YXJkLmxvY2Fs.bWFrZXItZXhwZXJpbWVudA.ZGVmYXVsdA"
         );
         assertThat(auth.getState()).isEqualTo(AuthorizationState.REQUESTED);
 
         // B06.3: Approve with a different identity
-        auth = authorizationService.approveAuthorization(auth.getAuthorizationId(), "test-approver-identity");
+        auth = authorizationService.approveAuthorization(auth.getAuthorizationId(), "aHR0cHM6Ly9hdXRoLmZpbmd1YXJkLmxvY2Fs.Y2hlY2tlci1leHBlcmltZW50.ZGVmYXVsdA");
         assertThat(auth.getState()).isEqualTo(AuthorizationState.AUTHORIZED);
 
         // Vencer expires_at en la base de datos
@@ -164,12 +164,12 @@ class AuthorizationValidityExperimentIT extends AbstractPostgresIntegrationIT {
         );
 
         Authorization auth = authorizationService.createAuthorization(
-            action, "v1.0.0", Instant.now().plus(1, ChronoUnit.HOURS), "test-proposer-identity"
+            action, "v1.0.0", Instant.now().plus(1, ChronoUnit.HOURS), "aHR0cHM6Ly9hdXRoLmZpbmd1YXJkLmxvY2Fs.bWFrZXItZXhwZXJpbWVudA.ZGVmYXVsdA"
         );
         assertThat(auth.getState()).isEqualTo(AuthorizationState.REQUESTED);
 
         // B06.3: Approve with a different identity
-        auth = authorizationService.approveAuthorization(auth.getAuthorizationId(), "test-approver-identity");
+        auth = authorizationService.approveAuthorization(auth.getAuthorizationId(), "aHR0cHM6Ly9hdXRoLmZpbmd1YXJkLmxvY2Fs.Y2hlY2tlci1leHBlcmltZW50.ZGVmYXVsdA");
         assertThat(auth.getState()).isEqualTo(AuthorizationState.AUTHORIZED);
 
         AuthorizationProof first = authorizationService.verify(auth.getAuthorizationId(), action);
