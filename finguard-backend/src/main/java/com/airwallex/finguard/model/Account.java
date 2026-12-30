@@ -38,6 +38,11 @@ public class Account {
     @Column(name = "currency_name", length = 200)
     private String currencyName;
 
+    // tenant_id: NULL significa "sin tenant asignado" (fail-closed).
+    // El tenant SOLO se establece desde el JWT validado (ver TenantResolver).
+    @Column(name = "tenant_id", length = 64)
+    private String tenant;
+
     @Column(name = "is_frozen", nullable = false)
     private boolean frozen = false;
 
@@ -49,12 +54,27 @@ public class Account {
 
     public Account() {}
 
+    /**
+     * Constructor legacy sin tenant. La cuenta queda SIN tenant (null);
+     * las consultas con alcance de tenant no la encontrarán (fail-closed).
+     * Usar exclusivamente en migraciones/tests que deban representar
+     * datos históricos sin asignar.
+     */
     public Account(String accountId, String currency, BigDecimal currentBalance, String currencyName) {
+        this(accountId, currency, currentBalance, currencyName, null);
+    }
+
+    /**
+     * Constructor con tenant explícito. El tenant debe provenir SIEMPRE
+     * de la identidad autenticada (JWT validado), nunca del request.
+     */
+    public Account(String accountId, String currency, BigDecimal currentBalance, String currencyName, String tenant) {
         this.accountId = accountId;
         this.currency = currency;
         this.currentBalance = currentBalance;
         this.availableBalance = currentBalance;
         this.currencyName = currencyName;
+        this.tenant = tenant;
         this.createdAt = Instant.now();
         this.updatedAt = Instant.now();
     }
@@ -79,6 +99,9 @@ public class Account {
 
     public String getCurrencyName() { return currencyName; }
     public void setCurrencyName(String currencyName) { this.currencyName = currencyName; }
+
+    public String getTenant() { return tenant; }
+    public void setTenant(String tenant) { this.tenant = tenant; }
 
     public boolean isFrozen() { return frozen; }
     public void setFrozen(boolean frozen) { this.frozen = frozen; }

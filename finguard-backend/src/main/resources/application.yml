@@ -1,6 +1,4 @@
 spring:
-  profiles:
-    active: sandbox
   datasource:
     url: jdbc:postgresql://localhost:5432/finguard
     username: finguard
@@ -8,11 +6,15 @@ spring:
     driver-class-name: org.postgresql.Driver
   jpa:
     hibernate:
-      ddl-auto: update
+      ddl-auto: validate
     show-sql: false
     properties:
       hibernate:
         format_sql: true
+      jakarta:
+        persistence:
+          lock:
+            timeout: 3000
     open-in-view: false
   jackson:
     serialization:
@@ -27,13 +29,26 @@ airwallex:
   timeout: 5000
   max-retries: 3
 
+# Authorization Configuration
+finguard:
+  crypto:
+    ed25519:
+      # Private key in PEM/PKCS#8 format. REQUIRED in production (no default).
+      # In test profile, an ephemeral key is generated automatically.
+      key-id: ${FINGUARD_CRYPTO_KEY_ID:finguard-ed25519-key-1}
+      private-key: ${FINGUARD_ED25519_PRIVATE_KEY:}
+  security:
+    jwt:
+      jwk-set-uri: ${FINGUARD_JWK_SET_URI:https://issuer.internal.finguard/.well-known/jwks.json}
+      issuer: ${FINGUARD_JWT_ISSUER:https://issuer.internal.finguard}
+      audience: ${FINGUARD_JWT_AUDIENCE:finguard-treasury-core}
+
 # Application Properties
 server:
   port: ${PORT:8080}
   servlet:
-    context-path: /api/v1
+    context-path: /
 
-# Security (to be enhanced)
 management:
   endpoints:
     web:

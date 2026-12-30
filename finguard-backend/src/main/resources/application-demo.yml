@@ -1,0 +1,53 @@
+# FinGuard — Demo Profile
+# -----------------------------------------------------------------------------
+# H2 in-memory profile. Selected automatically for live demos when no PostgreSQL
+# container is available (docker desktop off, no local postgres instance).
+#
+# Guardrails execute BEFORE any persistence layer: ZeroHallucinationValidator
+# runs pure arithmetic (UUID, $50K limit, solvency) in O(1) and never touches
+# the database. H2 is used ONLY so Hibernate can bootstrap the EntityManagerFactory
+# and create the schema on startup.
+# -----------------------------------------------------------------------------
+spring:
+  datasource:
+    url: jdbc:h2:mem:finguard_demo;DB_CLOSE_DELAY=-1;MODE=PostgreSQL
+    username: sa
+    password: ""
+    driver-class-name: org.h2.Driver
+  jpa:
+    hibernate:
+      ddl-auto: create-drop
+      database-platform: org.hibernate.dialect.H2Dialect
+    show-sql: false
+    open-in-view: false
+  jackson:
+    serialization:
+      write-dates-as-timestamps: false
+
+server:
+  port: ${PORT:8080}
+  servlet:
+    context-path: /
+
+airwallex:
+  api-base-url: ${AIRWALLEX_API_BASE_URL:https://api.sandbox.airwallex.com}
+  client-id: ${AIRWALLEX_CLIENT_ID:}
+  api-key: ${AIRWALLEX_API_KEY:}
+  webhook-secret: ${AIRWALLEX_WEBHOOK_SECRET:}
+  timeout: 5000
+  max-retries: 3
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics
+  endpoint:
+    health:
+      show-details: always
+
+logging:
+  level:
+    com.airwallex.finguard: INFO
+    org.springframework.web: INFO
+    org.hibernate.SQL: WARN

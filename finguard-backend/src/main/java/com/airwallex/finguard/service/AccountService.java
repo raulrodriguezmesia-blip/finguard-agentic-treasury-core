@@ -5,6 +5,7 @@ import com.airwallex.finguard.model.Account;
 import com.airwallex.finguard.model.Transaction;
 import com.airwallex.finguard.repository.AccountRepository;
 import com.airwallex.finguard.repository.TransactionRepository;
+import com.airwallex.finguard.security.TenantResolver;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -40,27 +41,40 @@ public class AccountService {
         this.airwallexClient = airwallexClient;
     }
 
+    /**
+     * Tenant de la petición actual, extraído del JWT autenticado.
+     * El tenant nunca se infiere del request; proviene únicamente del token.
+     */
+    private String currentTenant() {
+        return TenantResolver.requireCurrentTenant();
+    }
+
     @Transactional
     public Account createAccount(String accountId, String currency, BigDecimal initialBalance, String currencyName) {
-        if (accountRepository.existsByAccountId(accountId)) {
-            throw FinGuardException.duplicateTransaction("Account " + accountId + " already exists");
+        String tenant = currentTenant();
+
+        if (accountRepository.existsByAccountIdAndTenant(accountId, tenant)) {
+            throw FinGuardException.duplicateTransaction("Account " + accountId + " already exists in tenant " + tenant);
         }
 
-        Account account = new Account(accountId, currency, initialBalance, currencyName);
+        Account account = new Account(accountId, currency, initialBalance, currencyName, tenant);
         return accountRepository.save(account);
     }
 
     public Account getAccountById(String accountId) {
-        return accountRepository.findByAccountId(accountId)
+        String tenant = currentTenant();
+        return accountRepository.findByAccountIdAndTenant(accountId, tenant)
             .orElseThrow(() -> FinGuardException.accountNotFound(accountId));
     }
 
     public List<Account> getAllAccounts() {
-        return accountRepository.findAll();
+        String tenant = currentTenant();
+        return accountRepository.findAllByTenant(tenant);
     }
 
     public List<Account> getAccountsByCurrency(String currency) {
-        return accountRepository.findByCurrency(currency);
+        String tenant = currentTenant();
+        return accountRepository.findByCurrencyAndTenant(currency, tenant);
     }
 
     @Transactional

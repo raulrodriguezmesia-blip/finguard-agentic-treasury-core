@@ -1,0 +1,26 @@
+# Detección automática normalizada a LF por defecto
+* text=auto eol=lf
+
+# Código fuente, build, migraciones y documentación
+*.java text eol=lf
+*.sql text eol=lf
+*.md text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.json text eol=lf
+*.xml text eol=lf
+*.properties text eol=lf
+*.sh text eol=lf
+
+# Scripts específicos de Windows
+*.ps1 text eol=crlf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# Binarios / artefactos
+*.jar binary
+*.class binary
+*.png binary
+*.jpg binary
+*.pdf binary
+*.zip binary

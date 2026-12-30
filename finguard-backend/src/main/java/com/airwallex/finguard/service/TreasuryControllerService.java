@@ -10,6 +10,7 @@ import com.airwallex.finguard.model.Transaction.Direction;
 import com.airwallex.finguard.model.ValidationResult;
 import com.airwallex.finguard.repository.AccountRepository;
 import com.airwallex.finguard.repository.TransactionRepository;
+import com.airwallex.finguard.security.TenantResolver;
 import com.airwallex.finguard.service.security.ZeroHallucinationValidator;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -89,13 +90,19 @@ public class TreasuryControllerService {
      * @param accountBalance Account balance (optional, for security validation)
      * @return Resultado completo de decisiones y acciones ejecutadas
      */
-    @Transactional
+    // Not @Transactional: /evaluate es de SOLO LECTURA y no debe envolver
+    // llamadas/salidas externas en una transacción de BD (F2: evitar transacciones
+    // que envuelvan HTTP externo; aquí no hay efectos financieros ni llamadas al
+    // proveedor — las acciones se devuelven como recomendaciones). Las lecturas
+    // se ejecutan en su unidad de trabajo de servidor de aplicaciones.
     public TreasuryEvaluationResponse evaluateTreasury(String requestId,
                                                        BigDecimal amount,
                                                        BigDecimal accountBalance) {
         // 0. Validación Zero-Hallucination (guardrail de seguridad determinista)
         ToolCallRequest toolCall = new ToolCallRequest(requestId, "CONVERT_FX", amount, null, accountBalance);
         ValidationResult validation = zeroHallucinationValidator.validateToolCall(toolCall);
+        ValidationResult.ExecutionProof executionProof = validation.getExecutionProof();
+        
         if (!"APPROVED".equals(validation.getStatus())) {
             log.warn("Validación de seguridad fallida (requestId={}): {} - {}",
                 requestId, validation.getStatus(), validation.getMessage());
@@ -104,7 +111,7 @@ public class TreasuryControllerService {
                 .requestId(requestId)
                 .duplicate(false)
                 .empty(false)
-                .executionProof(validation.getExecutionProof())
+                .executionProof(executionProof)
                 .build();
             return errorResponse;
         }
@@ -113,11 +120,15 @@ public class TreasuryControllerService {
         Instant startTime = Instant.now();
 
         try {
-            // 1. Cargar todas las cuentas de tesorería
-            List<Account> accounts = accountRepository.findAll();
+            // 1. Cargar las cuentas de tesorería del tenant autenticado (aislamiento R2).
+            //    El tenant proviene del JWT validado; nunca del request. Las cuentas
+            //    históricas sin tenant (NULL) nunca aparecen (fail-closed).
+            String tenant = TenantResolver.requireCurrentTenant();
+            List<Account> accounts = accountRepository.findAllByTenant(tenant);
             if (accounts.isEmpty()) {
                 return TreasuryEvaluationResponse.builder()
                     .requestId(requestId)
+                    .executionProof(executionProof)
                     .empty(true)
                     .build();
             }
@@ -135,31 +146,16 @@ public class TreasuryControllerService {
                 }
             }
 
-            // 3. Ordenar acciones por prioridad (HIGH > MEDIUM > LOW)
+            // 4. Ordenar acciones por prioridad (HIGH > MEDIUM > LOW)
             recommendedActions.sort(Comparator.comparingInt(TreasuryAction::getPriorityLevel).reversed());
 
-            // 4. Ejecutar acciones en orden de prioridad
-            List<ExecutedAction> executedActions = new ArrayList<>();
-            for (TreasuryAction action : recommendedActions) {
-                try {
-                    ExecutedAction result = executeAction(action, requestId);
-                    if (result.isSuccessful()) {
-                        executedActions.add(result);
-                        log.info("Acción ejecutada: {} para cuenta {}", action.getType(), action.getAccountId());
-                    } else {
-                        log.warn("Acción fallida: {} - {}", action.getType(), result.getMessage());
-                        executedActions.add(result);
-                    }
-                } catch (Exception e) {
-                    log.error("Error ejecutando acción {}: {}", action.getType(), e.getMessage(), e);
-                    executedActions.add(ExecutedAction.failed(action, e.getMessage()));
-                }
-            }
+            // R1: /evaluate es de solo lectura. No ejecuta acciones financieras.
+            // Las acciones se devuelven como recomendaciones; la ejecución
+            // financiera solo ocurre vía TreasuryExecutionGateway (/fx/convert)
+            // con autorización verificada.
+            List<ExecutedAction> executedActions = List.of();
 
-            // 5. Registrar idempotencia
-            idempotencyService.registerRequest(requestId);
-
-            // 6. Construir respuesta
+            // 5. Construir respuesta (sin efectos financieros)
             BigDecimal totalLiquidity = accounts.stream()
                 .map(Account::getAvailableBalance)
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
@@ -183,6 +179,7 @@ public class TreasuryControllerService {
                 .totalLiquidity(totalLiquidity)
                 .totalReserved(totalReserved)
                 .liquidityAdequate(liquidityAdequate)
+                .executionProof(executionProof)
                 .build();
 
         } catch (Exception e) {
@@ -243,7 +240,13 @@ public class TreasuryControllerService {
      * Ejecuta una acción de tesorería individual.
      */
     private ExecutedAction executeAction(TreasuryAction action, String parentRequestId) {
-        String actionRequestId = parentRequestId + "_" + action.getType().name() + "_" + UUID.randomUUID();
+        // ID de sub-acción DETERMINISTICO (ADR-005/B04): el mismo request padre
+        // reintentado debe reutilizar la MISMA identidad de sub-accion, para que
+        // la idempotencia se sostenga entre reintentos. Antes se usaba
+        // UUID.randomUUID(), que rompia la idempotencia en el reintento.
+        String actionRequestId = parentRequestId + "_"
+                + action.getType().name() + "_"
+                + IdempotencyService.sha256Hex(parentRequestId + "|" + action.getType().name());
 
         try {
             switch (action.getType()) {
@@ -365,7 +368,7 @@ public class TreasuryControllerService {
         }
 
         // Actualizar balances - usar accountId como String para el repositorio
-        accountRepository.updateBalance(sourceAccount.getAccountId(), amount, false);
+        accountRepository.debitBalance(sourceAccount.getAccountId(), amount);
 
         // Buscar o crear cuenta destino
         Optional<Account> targetAccountOpt = accountRepository.findAll().stream()
@@ -374,7 +377,7 @@ public class TreasuryControllerService {
 
         if (targetAccountOpt.isPresent()) {
             Account targetAccount = targetAccountOpt.get();
-            accountRepository.updateBalance(targetAccount.getAccountId(), convertedAmount, true);
+            accountRepository.creditBalance(targetAccount.getAccountId(), convertedAmount);
         } else {
             // Crear cuenta destino automáticamente (para demo)
             Account newAccount = new Account(
