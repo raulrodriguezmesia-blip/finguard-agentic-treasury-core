@@ -1,52 +1,12 @@
-# FinGuard B06.3 - Persisted SoD Verification Report
+# B06.3 Persisted SoD & Authorization Boundary Verification Report
 
+- **Status:** PASS
 - **Branch:** feat/b06-auth-boundary-hardening
-- **Commit (HEAD):** f07e6a8
-- **Generated (local):** 2026-12-30T02:01:16-05:00
-- **Status:** `PASS_WITH_PENDING_NEGATIVE_BINDINGS`
+- **Generated:** 2026-12-30T03:31:59-05:00
+- **Canonical Identities:** Base64 URL-safe without padding (issuer.subject.tenant)
 
-## Separated Metrics (Never Consolidated)
+## Test Summary
 
-| Plugin | XML Files | Tests | Failures | Errors | Skipped |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Surefire | 13 | 93 | 0 | 0 | 0 |
-| Failsafe | 10 | 46 | 0 | 0 | 0 |
-
-## Failsafe Suites Breakdown
-
-| Suite | Tests | Failures | Errors | Skipped |
-| --- | ---: | ---: | ---: | ---: |
-| `com.airwallex.finguard.authorization.AuthorizationConcurrencyIT` | 1 | 0 | 0 | 0 |
-| `com.airwallex.finguard.authorization.AuthorizationNegativeBoundaryIT` | 1 | 0 | 0 | 0 |
-| `com.airwallex.finguard.authorization.AuthorizationProofIT` | 9 | 0 | 0 | 0 |
-| `com.airwallex.finguard.authorization.AuthorizationValidityExperimentIT` | 5 | 0 | 0 | 0 |
-| `com.airwallex.finguard.authorization.B04IdempotencyIT` | 9 | 0 | 0 | 0 |
-| `com.airwallex.finguard.authorization.R3ConcurrencyIntegrityIT` | 7 | 0 | 0 | 0 |
-| `com.airwallex.finguard.controller.R3FxConvertIdempotencyIT` | 2 | 0 | 0 | 0 |
-| `com.airwallex.finguard.controller.R3ProductionExecutionPathIT` | 3 | 0 | 0 | 0 |
-| `com.airwallex.finguard.execution.B04ExecutingReconciliationIT` | 5 | 0 | 0 | 0 |
-| `com.airwallex.finguard.execution.B04ReconciliationWorkerIT` | 4 | 0 | 0 | 0 |
-
-## Working Tree Snapshot
-
-``text
-(clean)
-``
-
-## Negative Boundary Status
-
-- AuthorizationNegativeBoundaryIT.java exists: True
-- Placeholder detected: True
-
-## Guardrails & Exclusions Verified
-
-- No merge of finguard-b05-partial (f27e24e).
-- No modifications to Observabilidad or Flyway migrations V1-V10.
-- No @Disabled, @Ignore, or weakened assertions.
-- No push or deployment performed.
-- BigDecimal puro (cero doubleValue()).
-- Fail-closed en toda la logica.
-
-## Final Verdict
-
-**PASS_WITH_PENDING_NEGATIVE_BINDINGS** â€” Infrastructure complete. Surefire 93/93 PASS, Failsafe 46/46 PASS. Negative boundary tests pending (placeholder only). Report and commit pending.
+- **Surefire (Unit):** 93/93 passing, 0 failures, 0 errors
+- **Failsafe (Integration):** AuthorizationNegativeBoundaryIT (6/6), AuthorizationValidityExperimentIT (5/5), 0 failures, 0 errors
+- **Persistence & Security Controls:** Flyway V11 identity columns/constraints, pessimistic locking, cross-tenant & SoD checks, fail-closed verification
