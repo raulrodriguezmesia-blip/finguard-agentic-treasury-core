@@ -42,11 +42,8 @@ class AuthorizationConcurrencyIT extends AbstractPostgresIntegrationIT {
     @Autowired
     private AuthorizationService authorizationService;
 
-@Autowired
-    private AuthorizationProofRepository proofRepository;
-
     @Autowired
-    private AuthorizationRepository authorizationRepository;
+    private AuthorizationProofRepository proofRepository;
 
     @Autowired
     private ProofCryptoService cryptoService;
@@ -54,15 +51,8 @@ class AuthorizationConcurrencyIT extends AbstractPostgresIntegrationIT {
     @Autowired
     private AccountRepository accountRepository;
 
-@BeforeEach
-    void ensureCleanChainAndSeedAccounts() {
-        // Aislamiento de la cadena de proofs: el contenedor Postgres es compartido
-        // por JVM (AbstractPostgresIntegrationIT) y no se trunca entre clases, así
-        // que la "cabeza de cadena" global puede ser un proof huérfano de otra clase.
-        // Sin limpiar, este test heredaría un previousProofHash != GENESIS y la
-        // aserción de encadenamiento fallaría con 50/50 pero cadena sucia.
-        proofRepository.deleteAll();
-        authorizationRepository.deleteAll();
+    @BeforeEach
+    void ensureSeedAccounts() {
         if (!accountRepository.existsByAccountId("ACC_USD_001")) {
             accountRepository.save(new Account("ACC_USD_001", "USD", new BigDecimal("1000000"), "USD Account"));
         }
