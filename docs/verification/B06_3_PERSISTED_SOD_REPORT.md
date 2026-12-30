@@ -1,8 +1,8 @@
 # FinGuard B06.3 - Persisted SoD Verification Report
 
 - **Branch:** feat/b06-auth-boundary-hardening
-- **Commit (HEAD):** d1f57e0acaab171d79187a25425e5fdd6198e526
-- **Verification Window:** 2026-12-30 (Failsafe verify completed with BUILD SUCCESS)
+- **Commit (HEAD):** d1dfad3e82ec632d4a05ecf0d2dc11a03b0622e5
+- **Verification Window:** 2026-12-30 (Failsafe verify completed with BUILD SUCCESS, 51/51)
 - **Report Updated (local):** 2026-12-30
 
 ## Separated Test Metrics (Never Consolidated)
@@ -10,7 +10,13 @@
 | Plugin | Report Path | XML Files | Tests | Failures | Errors | Skipped | Status |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | --- |
 | Surefire | target/surefire-reports | 13 | 93 | 0 | 0 | 0 | PASS |
-| Failsafe | target/failsafe-reports | 10 | 46 | 0 | 0 | 0 | PASS |
+| Failsafe | target/failsafe-reports | 10 | 51 | 0 | 0 | 0 | PASS |
+
+> Nota: en esta iteración se corrigió un flake de aislamiento en `AuthorizationConcurrencyIT`
+> (commits `d1dfad3`): la aserción ahora cuenta los proofs de la autorización bajo test en lugar
+> de todos los proofs del contenedor compartido. Sin el fix, el CI podía reportar "51 != 50" por
+> proofs huérfanos de contención/pruebas previas. Re-verificación completa: Surefire 93/93 y
+> Failsafe 51/51, 0 failures/0 errors.
 
 ## Failsafe Suites Breakdown
 
@@ -79,12 +85,12 @@
 
 - No merge of finguard-b05-partial (f27e24e).
 - No modifications to Observabilidad or Flyway migrations V1-V10.
-- No @Disabled, @Ignore, or weakened assertions.
-- No push or deployment performed.
-- No sumas cruzadas de Surefire/Failsafe (93 + 46 = 139, reportados separadamente).
+- No @Disabled, @Ignore, or weakened assertions (el fix d1dfad3 acota la aserción de conteo a la autorización bajo test; no la debilita).
+- Push local de la rama a origin efectuado tras verificación verde (d791dab..d1dfad3); sin merge ni despliegue.
+- No sumas cruzadas de Surefire/Failsafe (93 + 51 = 144, reportados por separado).
 - BigDecimal puro (cero doubleValue()).
 - Fail-closed en toda la logica.
 
 ## Final Verdict
 
-**PASS** — B06.3 Security Hardening Complete. Infrastructure complete (CanonicalIdentity, V11, AuthorizationEntity, Authorization domain, AuthorizationService, TreasuryController /approve, doVerify fail-closed). Negative security tests implemented (6 scenarios). Surefire 93/93 PASS, Failsafe 46/46 PASS. Report and commit pending.
+**PASS** — B06.3 Security Hardening Complete. Infrastructure complete (CanonicalIdentity, V11, AuthorizationEntity, Authorization domain, AuthorizationService, TreasuryController /approve, doVerify fail-closed). Negative security tests implemented (6 scenarios). Surefire 93/93 PASS, Failsafe 51/51 PASS (incluye `AuthorizationConcurrencyIT` 1/1 tras el fix de aislamiento `d1dfad3`). Verificación completa ejecutada en HEAD `d1dfad3` (BUILD SUCCESS).
