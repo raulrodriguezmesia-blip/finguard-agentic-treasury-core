@@ -7,6 +7,11 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
 
 import com.airwallex.finguard.model.Account;
 import com.airwallex.finguard.repository.AccountRepository;
@@ -35,9 +40,34 @@ import static org.junit.jupiter.api.Assertions.*;
  * - Exactamente 49 hilos reciben DENY (already consumed)
  * - 50 proofs persistidos, firmados, encadenados
  */
+@Testcontainers
 @SpringBootTest
 @ActiveProfiles("test")
-class AuthorizationConcurrencyIT extends AbstractPostgresIntegrationIT {
+class AuthorizationConcurrencyIT {
+
+    /**
+     * Contenedor dedicado por clase (no el compartido de AbstractPostgresIntegrationIT)
+     * para aislar la cadena global de proofs: este test asume que su primera prueba
+     * parte de GENESIS, y el contenedor compartido por JVM acumula proofs de otras
+     * clases de IT (la cadena es global y uk_authorization_proofs_previous_proof_hash
+     * es UNIQUE). Un contenedor propio con esquema vacío garantiza GENESIS inicial
+     * sin necesidad de borrar tablas append-only (authorization_proofs/execution_state
+     * están protegidas por triggers BEFORE DELETE en V1/V2, y authorizations es
+     * referenciado por execution_state).
+     */
+    @Container
+    static final PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:16-alpine")
+            .withDatabaseName("finguard_test")
+            .withUsername("finguard")
+            .withPassword("finguard123");
+
+    @DynamicPropertySource
+    static void configureProperties(DynamicPropertyRegistry registry) {
+        registry.add("spring.datasource.url", postgres::getJdbcUrl);
+        registry.add("spring.datasource.username", postgres::getUsername);
+        registry.add("spring.datasource.password", postgres::getPassword);
+        registry.add("spring.datasource.driver-class-name", () -> "org.postgresql.Driver");
+    }
 
     @Autowired
     private AuthorizationService authorizationService;
