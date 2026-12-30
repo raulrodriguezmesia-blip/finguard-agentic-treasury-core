@@ -1,4 +1,6 @@
 package com.airwallex.finguard.authorization;
+
+import java.util.UUID;
 import com.airwallex.finguard.security.CanonicalIdentity;
 
 import org.junit.jupiter.api.Test;
@@ -138,7 +140,9 @@ class AuthorizationConcurrencyIT extends AbstractPostgresIntegrationIT {
         assertEquals(threadCount - 1, denyCount.get(), "All other threads should receive DENY");
 
         // 6. Verificar que hay exactamente 50 proofs persistidos
-        List<AuthorizationProofEntity> proofs = proofRepository.findAll();
+        List<AuthorizationProofEntity> proofs = proofRepository.findAll().stream()
+            .filter(p -> UUID.fromString(auth.getAuthorizationId()).equals(p.getAuthorizationId()))
+            .toList();
         assertEquals(threadCount, proofs.size(), "Exactly 50 proofs should be persisted");
 
         // 7. Verificar que todos los proofs están firmados y encadenados
