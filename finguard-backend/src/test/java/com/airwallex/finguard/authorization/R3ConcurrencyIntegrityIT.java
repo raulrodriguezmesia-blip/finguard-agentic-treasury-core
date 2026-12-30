@@ -3,6 +3,7 @@ package com.airwallex.finguard.authorization;
 import com.airwallex.finguard.execution.ExecutionState;
 import com.airwallex.finguard.execution.ExecutionStateRepository;
 import com.airwallex.finguard.model.Account;
+import com.airwallex.finguard.security.CanonicalIdentity;
 import com.airwallex.finguard.repository.AccountRepository;
 import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.BeforeEach;
@@ -95,8 +96,12 @@ class R3ConcurrencyIntegrityIT extends AbstractPostgresIntegrationIT {
     private Authorization newAuth(String accountId, BigDecimal amount) throws Exception {
         CanonicalAction action = new CanonicalAction(
             "CONVERT_FX", accountId, null, amount, "USD", "EUR");
-        return authorizationService.createAuthorization(
-            action, "v1.0.0", Instant.now().plus(24, ChronoUnit.HOURS));
+        String proposerIdentity = new CanonicalIdentity("https://auth.finguard.local", "proposer-r3", "tenant-default").toCanonicalString();
+        String approverIdentity = new CanonicalIdentity("https://auth.finguard.local", "approver-r3", "tenant-default").toCanonicalString();
+        Authorization auth = authorizationService.createAuthorization(
+            action, "v1.0.0", Instant.now().plus(24, ChronoUnit.HOURS), proposerIdentity);
+        // B06.3: Approve with a different identity (segregation of duties)
+        return authorizationService.approveAuthorization(auth.getAuthorizationId(), approverIdentity);
     }
 
     @Test

@@ -1,6 +1,7 @@
 package com.airwallex.finguard.authorization;
 
 import java.time.Instant;
+import java.util.Objects;
 import java.util.UUID;
 
 /**
@@ -24,14 +25,49 @@ public class Authorization {
     private Instant approvedAt;
 
     public Authorization(String actionHash, String policyVersion, Instant expiresAt) {
-        this.authorizationId = UUID.randomUUID().toString();
-        this.actionHash = actionHash;
-        this.policyVersion = policyVersion;
-        this.createdAt = Instant.now();
-        this.expiresAt = expiresAt;
-        this.state = AuthorizationState.REQUESTED;
+        this(UUID.randomUUID().toString(), actionHash, policyVersion, expiresAt, Instant.now(), AuthorizationState.REQUESTED);
     }
 
+    /**
+     * Constructor para reconstruir un agregado desde persistencia sin mutar
+     * el invariante de inmutabilidad del flujo normal.
+     * El authorizationId se proporciona explícitamente (validado no-null/blank).
+     */
+    public Authorization(String authorizationId, String actionHash, String policyVersion, Instant expiresAt) {
+        this(authorizationId, actionHash, policyVersion, expiresAt, Instant.now(), AuthorizationState.REQUESTED);
+    }
+
+    /**
+     * Constructor completo para reconstruir desde persistencia con createdAt y state.
+     */
+    public Authorization(String authorizationId, String actionHash, String policyVersion, Instant expiresAt,
+                         Instant createdAt, AuthorizationState state) {
+        this.authorizationId = Objects.requireNonNull(authorizationId, "authorizationId must not be null");
+        if (authorizationId.isBlank()) {
+            throw new IllegalArgumentException("authorizationId must not be blank");
+        }
+        this.actionHash = Objects.requireNonNull(actionHash, "actionHash must not be null");
+        this.policyVersion = Objects.requireNonNull(policyVersion, "policyVersion must not be null");
+        this.expiresAt = Objects.requireNonNull(expiresAt, "expiresAt must not be null");
+        this.createdAt = createdAt != null ? createdAt : Instant.now();
+        this.state = state != null ? state : AuthorizationState.REQUESTED;
+    }
+
+    /**
+     * Reconstruye un agregado Authorization desde persistencia.
+     * Solo para lectura/rehidratación; no muta el invariante de inmutabilidad
+     * del flujo normal. El estado, proposedBy, approvedBy y approvedAt se
+     * preservan tal como están en la base de datos.
+     */
+    public static Authorization rehydrate(String authorizationId, String actionHash, String policyVersion,
+                                          Instant createdAt, Instant expiresAt, AuthorizationState state,
+                                          String proposedBy, String approvedBy, Instant approvedAt) {
+        Authorization auth = new Authorization(authorizationId, actionHash, policyVersion, expiresAt, createdAt, state);
+        auth.proposedBy = proposedBy;
+        auth.approvedBy = approvedBy;
+        auth.approvedAt = approvedAt;
+        return auth;
+    }
     public String getAuthorizationId() { return authorizationId; }
     public String getActionHash() { return actionHash; }
     public String getPolicyVersion() { return policyVersion; }

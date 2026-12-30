@@ -1,4 +1,5 @@
 package com.airwallex.finguard.authorization;
+import com.airwallex.finguard.security.CanonicalIdentity;
 
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -96,11 +97,9 @@ class AuthorizationProofIT extends AbstractPostgresIntegrationIT {
         );
 
         // 2. Create Authorization (vigencia 24h)
-        Authorization auth = authorizationService.createAuthorization(
-            action, "v1.0.0", Instant.now().plus(24, ChronoUnit.HOURS)
-        );
+        Authorization auth = authorizationService.createAuthorization(action, "v1.0.0", Instant.now().plus(24, ChronoUnit.HOURS), canonicalProposerIdentity());
         // B06.3: Approve with a different identity (segregation of duties)
-        Authorization approvedAuth = authorizationService.approveAuthorization(auth.getAuthorizationId(), "test-approver-identity");
+        Authorization approvedAuth = authorizationService.approveAuthorization(auth.getAuthorizationId(), canonicalApproverIdentity());
         assertNotNull(auth);
         assertEquals(AuthorizationState.AUTHORIZED, approvedAuth.getState());
         auth = approvedAuth;
@@ -121,13 +120,11 @@ class AuthorizationProofIT extends AbstractPostgresIntegrationIT {
         assertEquals("v1.0.0", proof.getPolicyVersion());
         assertNotNull(proof.getTimestamp());
 
-        // 7. Verificar que la prueba estÃ¡ persistida en BD
+        // 7. Verificar que la prueba está persistida en BD
         List<AuthorizationProofEntity> persisted =
             proofRepository.findByAuthorizationIdOrderByCreatedAtAscIdAsc(
                 UUID.fromString(auth.getAuthorizationId())
         );
-        // B06.3: Approve with a different identity (segregation of duties)
-        auth = authorizationService.approveAuthorization(auth.getAuthorizationId(), "test-approver-identity");
         assertEquals(1, persisted.size());
 
         AuthorizationProofEntity saved = persisted.get(0);
@@ -184,9 +181,8 @@ class AuthorizationProofIT extends AbstractPostgresIntegrationIT {
             new BigDecimal("10000.00"), "USD", "EUR"
         );
 
-        Authorization auth = authorizationService.createAuthorization(
-            action, "v1.0.0", Instant.now().plus(24, ChronoUnit.HOURS)
-        );
+        Authorization auth = authorizationService.createAuthorization(action, "v1.0.0", Instant.now().plus(24, ChronoUnit.HOURS), canonicalProposerIdentity());
+        authorizationService.approveAuthorization(auth.getAuthorizationId(), canonicalApproverIdentity());
 
         // Primera ejecuciÃ³n â†’ ALLOW
         AuthorizationProof proof = authorizationService.verify(auth.getAuthorizationId(), action);
@@ -235,9 +231,7 @@ class AuthorizationProofIT extends AbstractPostgresIntegrationIT {
         );
 
         // ExpiraciÃ³n en el pasado
-        Authorization auth = authorizationService.createAuthorization(
-            action, "v1.0.0", Instant.now().minus(1, ChronoUnit.HOURS)
-        );
+        Authorization auth = authorizationService.createAuthorization(action, "v1.0.0", Instant.now().minus(1, ChronoUnit.HOURS), canonicalProposerIdentity());
 
         AuthorizationProof proof = authorizationService.verify(auth.getAuthorizationId(), action);
         assertEquals(AuthorizationDecision.DENY, proof.getDecision());
@@ -343,9 +337,7 @@ AuthorizationProofEntity proof = new AuthorizationProofEntity(
             "CONVERT_FX", "ACC_USD_001", "ACC_EUR_002",
             new BigDecimal("10000.00"), "USD", "EUR"
         );
-        Authorization auth = authorizationService.createAuthorization(
-            action, "v1.0.0", Instant.now().plus(24, ChronoUnit.HOURS)
-        );
+        Authorization auth = authorizationService.createAuthorization(action, "v1.0.0", Instant.now().plus(24, ChronoUnit.HOURS), canonicalProposerIdentity());
 
         // Crear execution_state con constructor de 3 parámetros (status = EXECUTING por defecto)
         ExecutionState exec = new ExecutionState(
@@ -361,5 +353,13 @@ AuthorizationProofEntity proof = new AuthorizationProofEntity(
         // Tratar de cambiar el estado de CONFIRMED a FAILED -> debe fallar por trigger
         exec.fail("intent-después-de-confirmado");
         assertThrows(Exception.class, () -> executionStateRepository.saveAndFlush(exec));
+    }
+
+    private String canonicalProposerIdentity() {
+        return new CanonicalIdentity("https://auth.finguard.local", "proposer-it", "tenant-default").toCanonicalString();
+    }
+
+    private String canonicalApproverIdentity() {
+        return new CanonicalIdentity("https://auth.finguard.local", "approver-it", "tenant-default").toCanonicalString();
     }
 }

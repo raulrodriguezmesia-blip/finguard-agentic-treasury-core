@@ -1,4 +1,5 @@
 package com.airwallex.finguard.authorization;
+import com.airwallex.finguard.security.CanonicalIdentity;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -72,11 +73,22 @@ class AuthorizationConcurrencyIT extends AbstractPostgresIntegrationIT {
         );
 
         // 2. Create Authorization (REQUESTED)
+        String proposerIdentity = new CanonicalIdentity(
+                "https://auth.finguard.local",
+                "proposer-it",
+                "tenant-default"
+        ).toCanonicalString();
+        String approverIdentity = new CanonicalIdentity(
+                "https://auth.finguard.local",
+                "approver-it",
+                "tenant-default"
+        ).toCanonicalString();
+
         Authorization auth = authorizationService.createAuthorization(
-            action, "v1.0.0", Instant.now().plus(24, ChronoUnit.HOURS)
+            action, "v1.0.0", Instant.now().plus(24, ChronoUnit.HOURS), proposerIdentity
         );
         // B06.3: Approve with a different identity (segregation of duties)
-        authorizationService.approveAuthorization(auth.getAuthorizationId(), "test-approver-identity");
+        authorizationService.approveAuthorization(auth.getAuthorizationId(), approverIdentity);
 
         // 3. Preparar sincronización
         CyclicBarrier barrier = new CyclicBarrier(threadCount);

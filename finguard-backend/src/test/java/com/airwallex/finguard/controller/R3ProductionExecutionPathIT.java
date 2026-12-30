@@ -8,6 +8,7 @@ import com.airwallex.finguard.execution.ExecutionStateRepository;
 import com.airwallex.finguard.execution.TreasuryExecutionGateway;
 import com.airwallex.finguard.model.Account;
 import com.airwallex.finguard.repository.AccountRepository;
+import com.airwallex.finguard.security.CanonicalIdentity;
 import com.airwallex.finguard.security.test.TestJwtFactory;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -105,7 +106,9 @@ class R3ProductionExecutionPathIT {
         CanonicalAction action = new CanonicalAction(
             "CONVERT_FX", accountId, null, amount, currency, targetCurrency);
         Authorization auth = authorizationService.createAuthorization(
-            action, "v1.0.0", Instant.now().plus(24, ChronoUnit.HOURS));
+            action, "v1.0.0", Instant.now().plus(24, ChronoUnit.HOURS), new CanonicalIdentity("https://auth.finguard.local", "proposer-r3prod", "tenant-default").toCanonicalString());
+        // B06.3: Approve with a different identity (segregation of duties)
+        authorizationService.approveAuthorization(auth.getAuthorizationId(), new CanonicalIdentity("https://auth.finguard.local", "approver-r3prod", "tenant-default").toCanonicalString());
         return auth.getAuthorizationId();
     }
 

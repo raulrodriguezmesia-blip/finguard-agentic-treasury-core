@@ -13,12 +13,12 @@ import java.time.temporal.ChronoUnit;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * Experimento de validez de autorizaciÃ³n en tiempo de ejecuciÃ³n.
+ * Experimento de validez de autorizaciÃƒÂ³n en tiempo de ejecuciÃƒÂ³n.
  * Cableado a persistencia real (Fase 1).
  */
 @SpringBootTest
 @ActiveProfiles("test")
-@DisplayName("Authorization Validity at Execution Time — Experiment")
+@DisplayName("Authorization Validity at Execution Time â€” Experiment")
 class AuthorizationValidityExperimentIT extends AbstractPostgresIntegrationIT {
 
     @Autowired
@@ -30,8 +30,25 @@ class AuthorizationValidityExperimentIT extends AbstractPostgresIntegrationIT {
     @Autowired
     private org.springframework.jdbc.core.JdbcTemplate jdbcTemplate;
 
+    @Autowired
+    private com.airwallex.finguard.repository.AccountRepository accountRepository;
+
+    @org.junit.jupiter.api.BeforeEach
+    void ensureAccountsSeeded() {
+        if (!accountRepository.existsByAccountId("ACC_USD_001")) {
+            accountRepository.save(new com.airwallex.finguard.model.Account(
+                "ACC_USD_001", "USD", new BigDecimal("1000000"), "USD Account"
+            ));
+        }
+        if (!accountRepository.existsByAccountId("ACC_EUR_002")) {
+            accountRepository.save(new com.airwallex.finguard.model.Account(
+                "ACC_EUR_002", "EUR", new BigDecimal("1000000"), "EUR Account"
+            ));
+        }
+    }
+
     @Test
-    @DisplayName("DENY: autorizaciÃ³n revocada antes de ejecutar â†’ DENY + proof persistido")
+    @DisplayName("DENY: autorizaciÃƒÂ³n revocada antes de ejecutar Ã¢â€ â€™ DENY + proof persistido")
     void revokedAuthorizationBeforeExecutionShouldDeny() {
         CanonicalAction action = new CanonicalAction(
             "CONVERT_FX", "ACC_USD_001", "ACC_EUR_002",
@@ -59,7 +76,7 @@ class AuthorizationValidityExperimentIT extends AbstractPostgresIntegrationIT {
     }
 
     @Test
-    @DisplayName("ALLOW: autorizaciÃ³n vigente â†’ ALLOW + consumida")
+    @DisplayName("ALLOW: autorizaciÃƒÂ³n vigente Ã¢â€ â€™ ALLOW + consumida")
     void validAuthorizationAtExecutionShouldAllow() {
         CanonicalAction action = new CanonicalAction(
             "CONVERT_FX", "ACC_USD_001", "ACC_EUR_002",
@@ -82,7 +99,7 @@ class AuthorizationValidityExperimentIT extends AbstractPostgresIntegrationIT {
     }
 
     @Test
-    @DisplayName("DENY: action hash mismatch â†’ DENY (referencial)")
+    @DisplayName("DENY: action hash mismatch Ã¢â€ â€™ DENY (referencial)")
     void actionHashMismatchShouldDeny() {
         CanonicalAction originalAction = new CanonicalAction(
             "CONVERT_FX", "ACC_USD_001", "ACC_EUR_002",
@@ -110,7 +127,7 @@ class AuthorizationValidityExperimentIT extends AbstractPostgresIntegrationIT {
     }
 
     @Test
-    @DisplayName("DENY: autorizaciÃ³n expirada â†’ DENY")
+    @DisplayName("DENY: autorizaciÃƒÂ³n expirada Ã¢â€ â€™ DENY")
     void expiredAuthorizationShouldDeny() {
         CanonicalAction action = new CanonicalAction(
             "CONVERT_FX", "ACC_USD_001", "ACC_EUR_002",
@@ -139,7 +156,7 @@ class AuthorizationValidityExperimentIT extends AbstractPostgresIntegrationIT {
     }
 
     @Test
-    @DisplayName("DENY: autorizaciÃ³n ya consumida (uso Ãºnico) â†’ DENY")
+    @DisplayName("DENY: autorizaciÃƒÂ³n ya consumida (uso ÃƒÂºnico) Ã¢â€ â€™ DENY")
     void consumedAuthorizationShouldDenyOnSecondUse() {
         CanonicalAction action = new CanonicalAction(
             "CONVERT_FX", "ACC_USD_001", "ACC_EUR_002",
@@ -163,3 +180,4 @@ class AuthorizationValidityExperimentIT extends AbstractPostgresIntegrationIT {
         assertThat(second.getReason()).contains("already consumed");
     }
 }
+

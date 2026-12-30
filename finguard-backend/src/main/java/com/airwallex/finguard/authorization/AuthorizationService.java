@@ -190,13 +190,18 @@ public class AuthorizationService {
         entity.setApprovedAt(Instant.now());
         authorizationRepository.save(entity);
 
-        // Reconstruir objeto de dominio
-        Authorization auth = new Authorization(entity.getActionHash(), entity.getPolicyVersion(), entity.getExpiresAt());
-        auth.setProposedBy(entity.getProposedBy());
-        auth.approve(approverIdentity);
-        // Sincronizar estado
-        // (la entidad ya fue persistida con AUTHORIZED)
-
+        // Reconstruir objeto de dominio con el ID persistido (rehidratación, no mutación)
+        Authorization auth = Authorization.rehydrate(
+            entity.getId().toString(),
+            entity.getActionHash(),
+            entity.getPolicyVersion(),
+            entity.getCreatedAt(),
+            entity.getExpiresAt(),
+            entity.getState(),
+            entity.getProposedBy(),
+            entity.getApprovedBy(),
+            entity.getApprovedAt()
+        );
         return auth;
     }
 
